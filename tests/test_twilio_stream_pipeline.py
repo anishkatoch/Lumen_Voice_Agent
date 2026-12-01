@@ -245,6 +245,99 @@ class TestPipelineFunctionSignatures:
         assert assistant_args[2] == "assistant"
 
 
+class TestGreetingBehavior:
+    """
+    The "Agent speaks first" / "Caller speaks first" setting (first_message_enabled,
+    toggled in the console's "First words" section) must actually control
+    whether a greeting is spoken on a real phone call. Found live: an agent
+    with first_message_enabled=True but a blank opening message text spoke
+    nothing at all - functionally identical to "Caller speaks first" despite
+    the toggle saying "Agent speaks first" - because the greeting line had no
+    fallback for an empty first_message, unlike the web-widget path in
+    app/routers/websockets.py which already falls back to a generic line.
+    """
+
+    def test_blank_opening_message_still_speaks_a_default_greeting(self, mocker, mock_pipeline):
+        """first_message_enabled=True with first_message="" (exactly the state
+        found live on the "Lumen" agent) must still speak something, not stay
+        silent - the fallback should name the agent, same as the web path's
+        f"Hey! I'm {name}. How can I help you today?"."""
+        mocker.patch("app.agents.agent_repo.get_agent", return_value=_agent(
+            name="Lumen", first_message_enabled=True, first_message="",
+        ))
+        transcriber = _FakeStreamingTranscriber(transcript="hello")
+        mocker.patch("app.voice.deepgram_service.get_streaming_transcriber", return_value=transcriber)
+
+        call_count = {"n": 0}
+
+        async def fake_detect_speech(audio_bytes, sensitivity=0.5):
+            call_count["n"] += 1
+            return call_count["n"] <= 5
+
+        mocker.patch("app.voice.vad_service.detect_speech", side_effect=fake_detect_speech)
+
+        from app.main import app
+        client = TestClient(app)
+        with client.websocket_connect("/twilio/stream") as ws:
+            ws.send_text(json.dumps({
+                "event": "start",
+                "start": {"streamSid": STREAM_SID, "customParameters": {"to": TEST_PHONE}},
+            }))
+            for _ in range(40):
+                ws.send_text(_mulaw_media_event())
+            _wait_until(lambda: len(mock_pipeline["save_message_calls"]) >= 3)
+            ws.send_text(json.dumps({"event": "stop", "streamSid": STREAM_SID}))
+
+        calls = mock_pipeline["save_message_calls"]
+        assert len(calls) == 3, f"expected greeting+user+assistant save_message calls, got {calls}"
+        greeting_args = calls[0][0]
+        assert greeting_args[2] == "assistant"
+        assert greeting_args[3] == "Hey! I'm Lumen. How can I help you today?", (
+            f"expected the blank-first_message fallback greeting, got {greeting_args[3]!r} "
+            f"(empty/no greeting here is the exact bug found live)"
+        )
+
+    def test_caller_speaks_first_means_no_greeting_at_all(self, mocker, mock_pipeline):
+        """first_message_enabled=False ("Caller speaks first") must never
+        speak a greeting, regardless of what first_message contains."""
+        mocker.patch("app.agents.agent_repo.get_agent", return_value=_agent(
+            first_message_enabled=False, first_message="Hi there, how can I help?",
+        ))
+        transcriber = _FakeStreamingTranscriber(transcript="hello")
+        mocker.patch("app.voice.deepgram_service.get_streaming_transcriber", return_value=transcriber)
+
+        call_count = {"n": 0}
+
+        async def fake_detect_speech(audio_bytes, sensitivity=0.5):
+            call_count["n"] += 1
+            return call_count["n"] <= 5
+
+        mocker.patch("app.voice.vad_service.detect_speech", side_effect=fake_detect_speech)
+
+        from app.main import app
+        client = TestClient(app)
+        with client.websocket_connect("/twilio/stream") as ws:
+            ws.send_text(json.dumps({
+                "event": "start",
+                "start": {"streamSid": STREAM_SID, "customParameters": {"to": TEST_PHONE}},
+            }))
+            for _ in range(40):
+                ws.send_text(_mulaw_media_event())
+            # Only user+assistant turns can ever land here - wait on the
+            # assistant reply (call #2) rather than a 3rd call that, if the
+            # bug were present, would never arrive and the test would just
+            # time out instead of failing with a clear assertion.
+            _wait_until(lambda: len(mock_pipeline["save_message_calls"]) >= 2)
+            ws.send_text(json.dumps({"event": "stop", "streamSid": STREAM_SID}))
+
+        calls = mock_pipeline["save_message_calls"]
+        assert len(calls) == 2, (
+            f"expected exactly user+assistant (no greeting) with Caller-speaks-first, got {calls}"
+        )
+        user_args = calls[0][0]
+        assert user_args[2] == "user", "the FIRST saved turn must be the caller's, not a greeting"
+
+
 class TestTurnHeuristicToggle:
     """
     The admin "Turn-taking" toggle (turn_heuristic_enabled, read live from

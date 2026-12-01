@@ -716,7 +716,10 @@ async def run_realtime_telephony_bridge(
 
     drain_task = asyncio.create_task(_drain_realtime_events())
 
-    greeting = greeting_override or (agent.get("first_message") if agent.get("first_message_enabled") else None)
+    greeting = greeting_override or (
+        (agent.get("first_message") or f"Hey! I'm {agent.get('name', 'your assistant')}. How can I help you today?")
+        if agent.get("first_message_enabled") else None
+    )
     if greeting:
         await session.say(greeting)
         await asyncio.to_thread(save_message, conversation_id, user_id, "assistant", greeting)
