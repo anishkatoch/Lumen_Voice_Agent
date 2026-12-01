@@ -70,6 +70,10 @@ AZURE_SPEECH_KEY    = os.environ.get("AZURE_SPEECH_KEY", "")
 AZURE_SPEECH_REGION = os.environ.get("AZURE_SPEECH_REGION", "")
 AZURE_SPEECH_VOICE  = os.environ.get("AZURE_SPEECH_VOICE", "en-US-AndrewNeural")
 
+# Inventiv Frontier (Breaking Silence STT / Game of Tones TTS) - optional
+# alternate stt_provider/tts_provider pair, selectable from the admin console.
+FRONTIER_API_KEY = os.environ.get("FRONTIER_API_KEY", "")
+
 DEEPGRAM_API_KEY        = os.environ["DEEPGRAM_API_KEY"]
 if not DEEPGRAM_API_KEY:
     raise RuntimeError("DEEPGRAM_API_KEY is set but empty - provide a valid Deepgram API key")

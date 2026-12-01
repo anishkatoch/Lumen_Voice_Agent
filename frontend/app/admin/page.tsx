@@ -83,10 +83,12 @@ interface FeedbackItem {
 }
 
 interface ProviderStatus { configured: boolean; endpoint?: string | null; deployment?: string | null; }
+
 interface SystemStatus {
   providers: {
     azure_openai: ProviderStatus; openai: ProviderStatus; groq: ProviderStatus;
     anthropic: ProviderStatus; deepgram: ProviderStatus; elevenlabs: ProviderStatus;
+    frontier: ProviderStatus;
   };
   active_pipeline: {
     voice_pipeline: string;
@@ -353,6 +355,11 @@ const PIPELINE_PRESETS = [
     desc: "Single-vendor pipeline using your OpenAI key for both transcription and speech. Batch transcription (not streaming).",
     stt: "openai_whisper", tts: "openai_tts",
   },
+  {
+    id: "frontier", icon: Zap, title: "Inventiv Frontier",
+    desc: "Breaking Silence for streaming speech recognition and Game of Tones for speech, both via your Frontier API key.",
+    stt: "frontier_breaking_silence", tts: "frontier_game_of_tones",
+  },
 ] as const;
 
 function PipelinePresetPicker({ stt, tts, onPick }: { stt: string; tts: string; onPick: (stt: string, tts: string) => void }) {
@@ -559,6 +566,7 @@ function ProvidersTab({ config, status, onSave }: {
                     options={[
                       { value: "deepgram",       label: "Deepgram" },
                       { value: "openai_whisper", label: "OpenAI Whisper" },
+                      { value: "frontier_breaking_silence", label: "Breaking Silence (Frontier)" },
                     ]} />
                   {local.stt_provider === "openai_whisper" ? (
                     <Notice>
@@ -578,6 +586,7 @@ function ProvidersTab({ config, status, onSave }: {
                     options={[
                       { value: "elevenlabs", label: "ElevenLabs" },
                       { value: "openai_tts", label: "OpenAI TTS" },
+                      { value: "frontier_game_of_tones", label: "Game of Tones (Frontier)" },
                     ]} />
                   {local.tts_provider === "elevenlabs" && (
                     <div style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 10 }}>
@@ -1053,14 +1062,22 @@ function StatusTab() {
               <span className="conn-dot on" />
               <div className="meta">
                 <div className="name">Speech-to-text</div>
-                <div className="sub">{ap.stt === "deepgram" ? "Deepgram (streaming)" : "OpenAI Whisper (batch)"}</div>
+                <div className="sub">
+                  {ap.stt === "deepgram" ? "Deepgram (streaming)"
+                    : ap.stt === "frontier_breaking_silence" ? "Breaking Silence (Frontier, streaming)"
+                    : "OpenAI Whisper (batch)"}
+                </div>
               </div>
             </div>
             <div className="status-row">
               <span className="conn-dot on" />
               <div className="meta">
                 <div className="name">Text-to-speech</div>
-                <div className="sub">{ap.tts === "elevenlabs" ? "ElevenLabs" : "OpenAI TTS"}</div>
+                <div className="sub">
+                  {ap.tts === "elevenlabs" ? "ElevenLabs"
+                    : ap.tts === "frontier_game_of_tones" ? "Game of Tones (Frontier)"
+                    : "OpenAI TTS"}
+                </div>
               </div>
             </div>
             <div className="status-row">
@@ -1089,6 +1106,7 @@ function StatusTab() {
           <ProviderStatusRow label="Anthropic" configured={p.anthropic.configured} sub="ANTHROPIC_API_KEY env var or Providers tab" />
           <ProviderStatusRow label="Deepgram" configured={p.deepgram.configured} sub="DEEPGRAM_API_KEY env var" />
           <ProviderStatusRow label="ElevenLabs" configured={p.elevenlabs.configured} sub="ELEVENLABS_API_KEY env var" />
+          <ProviderStatusRow label="Frontier" configured={p.frontier.configured} sub="FRONTIER_API_KEY env var" />
         </div>
       </Section>
     </div>

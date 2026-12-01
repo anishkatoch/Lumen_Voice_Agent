@@ -158,6 +158,10 @@ def get_streaming_transcriber():
         print("[STT] admin config stt_provider=openai_whisper - using OpenAI STT, not Deepgram")
         from app.voice.openai_whisper_service import StreamingWhisperTranscriber
         return StreamingWhisperTranscriber()
+    if get_config("stt_provider") == "frontier_breaking_silence":
+        print("[STT] admin config stt_provider=frontier_breaking_silence - using Inventiv Frontier, not Deepgram")
+        from app.voice.frontier_breaking_silence_service import FrontierStreamingTranscriber
+        return FrontierStreamingTranscriber()
     return StreamingTranscriber()
 
 

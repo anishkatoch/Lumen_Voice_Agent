@@ -23,8 +23,8 @@ _refreshing = False
 
 # Defaults used when a key has no DB row
 DEFAULTS: dict[str, str] = {
-    "stt_provider":      "deepgram",    # deepgram | openai_whisper
-    "tts_provider":      "elevenlabs",  # elevenlabs | openai_tts
+    "stt_provider":      "deepgram",    # deepgram | openai_whisper | frontier_breaking_silence
+    "tts_provider":      "elevenlabs",  # elevenlabs | openai_tts | frontier_game_of_tones
     "tts_elevenlabs_voice_id": "",      # empty = use ELEVENLABS_VOICE_ID env default
     "tts_openai_voice":  "alloy",       # alloy | echo | fable | onyx | nova | shimmer
     "tts_openai_model":  "tts-1",       # tts-1 | tts-1-hd

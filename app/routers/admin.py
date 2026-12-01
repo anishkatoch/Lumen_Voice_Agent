@@ -105,7 +105,7 @@ async def admin_system_status(current_user: dict = Depends(get_current_user)):
     from app.admin.admin_config_service import get_all
     from app.core.config import (
         AZURE_OPENAI_API_KEY, AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_DEPLOYMENT,
-        OPENAI_API_KEY, DEEPGRAM_API_KEY, ELEVENLABS_API_KEY,
+        OPENAI_API_KEY, DEEPGRAM_API_KEY, ELEVENLABS_API_KEY, FRONTIER_API_KEY,
     )
 
     cfg = get_all()
@@ -128,6 +128,7 @@ async def admin_system_status(current_user: dict = Depends(get_current_user)):
             "anthropic":    {"configured": bool(os.environ.get("ANTHROPIC_API_KEY") or cfg.get("llm_api_key"))},
             "deepgram":     {"configured": bool(DEEPGRAM_API_KEY)},
             "elevenlabs":   {"configured": bool(ELEVENLABS_API_KEY)},
+            "frontier":     {"configured": bool(FRONTIER_API_KEY)},
         },
         "active_pipeline": {
             "voice_pipeline": cfg.get("voice_pipeline", "cascade"),
