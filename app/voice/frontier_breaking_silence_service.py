@@ -183,3 +183,28 @@ class FrontierStreamingTranscriber:
         """Most recent transcript text seen for the in-progress utterance
         (interim or final), without waiting for finish()."""
         return self._last_partial or None
+
+
+async def transcribe_wav_frontier(wav_bytes: bytes) -> str | None:
+    """Batch-transcribe a full WAV buffer - used by transcribe_audio_smart()
+    for the non-streaming fallback path (there is no separate prerecorded
+    REST endpoint for Breaking Silence, it's websocket-stream only, so this
+    opens a connection, streams the whole buffer at once plus a little
+    trailing silence to let the server's own VAD close the utterance, and
+    waits for transcript.final via the same class used for live calls)."""
+    import wave
+    import io
+    try:
+        with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+            pcm = wf.readframes(wf.getnframes())
+    except Exception as e:
+        print(f"[Frontier STT] Could not read WAV buffer: {e}")
+        return None
+
+    transcriber = FrontierStreamingTranscriber()
+    await transcriber.start()
+    chunk_size = 3200  # 100ms at 16kHz/16-bit mono
+    for i in range(0, len(pcm), chunk_size):
+        await transcriber.send(pcm[i:i + chunk_size])
+    await transcriber.send(b"\x00" * chunk_size * 10)  # ~1s trailing silence
+    return await transcriber.finish()

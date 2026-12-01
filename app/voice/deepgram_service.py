@@ -175,6 +175,9 @@ async def transcribe_audio_smart(audio_bytes: bytes) -> str | None:
     if get_config("stt_provider") == "openai_whisper":
         from app.voice.openai_whisper_service import transcribe_wav_whisper
         return await transcribe_wav_whisper(audio_bytes)
+    if get_config("stt_provider") == "frontier_breaking_silence":
+        from app.voice.frontier_breaking_silence_service import transcribe_wav_frontier
+        return await transcribe_wav_frontier(audio_bytes)
     transcript = await transcribe_audio(audio_bytes)
     if not transcript:
         print("[Deepgram] Prerecorded transcription failed/empty - falling back to OpenAI Whisper")
