@@ -763,6 +763,11 @@ async def plivo_stream_endpoint(websocket: WebSocket):
 
         async def _cover_retrieval_delay():
             nonlocal _last_filler
+            # Only ever started around an actual knowledge-base lookup (see
+            # _dispatch_tool's internal_kb_search branch below) - a filler
+            # like "let me check that for you" only makes sense while the
+            # agent is genuinely consulting the KB, not while it's just
+            # thinking or running an unrelated tool.
             await asyncio.sleep(RETRIEVAL_FILLER_DELAY_SECONDS)
             category = classify_filler_category(user_message)
             filler = pick_filler_phrase(agent, category, last_used=_last_filler)
@@ -777,8 +782,6 @@ async def plivo_stream_endpoint(websocket: WebSocket):
             await _speak(text, gen)
 
         try:
-            if FILLER_PHRASES_ENABLED:
-                _retrieval_filler_task = asyncio.create_task(_cover_retrieval_delay())
 
             # History fetch and user-message save are independent Supabase
             # round trips - run the save in the background (the turn already
@@ -838,7 +841,7 @@ async def plivo_stream_endpoint(websocket: WebSocket):
                     from app.telephony.shared import schedule_end_call, END_CALL_GRACE_SECONDS
 
                     async def _dispatch_tool(fn: dict | None, args: dict) -> str:
-                        nonlocal _end_call_task
+                        nonlocal _end_call_task, _retrieval_filler_task
                         if fn and fn.get("kind") == "internal_end_call":
                             # end_call already said its goodbye as the spoken
                             # text preceding this tool call in the same turn -
@@ -866,10 +869,18 @@ async def plivo_stream_endpoint(websocket: WebSocket):
                                 _retrieval_filler_task.cancel()
                             return await _record_answer_tool(args)
                         if fn and fn.get("kind") == "internal_kb_search":
-                            return await _execute_kb_search(args, user_message)
+                            # Only here does a filler ("let me check that for
+                            # you") make sense - started right around the
+                            # actual KB lookup, not for meeting/webhook calls
+                            # or while the LLM is just thinking.
+                            if FILLER_PHRASES_ENABLED:
+                                _retrieval_filler_task = asyncio.create_task(_cover_retrieval_delay())
+                            try:
+                                return await _execute_kb_search(args, user_message)
+                            finally:
+                                if _retrieval_filler_task and not _retrieval_filler_task.done():
+                                    _retrieval_filler_task.cancel()
                         if fn and fn.get("kind") in MEETING_KINDS:
-                            # Calendar HTTP calls genuinely take time - leave the
-                            # retrieval filler running so it can cover the wait.
                             return await execute_meeting_tool(fn, args, agent, user_id, conversation_id)
                         if fn and fn.get("kind") in SMS_EMAIL_KINDS:
                             return await execute_sms_email_tool(fn, args, _sms_ctx)

@@ -13,8 +13,8 @@ from app.core.config import (
 
 router = APIRouter(tags=["voice:websocket"])
 
-# Speak a filler if RAG/KB lookup + LLM round-trip hasn't produced anything by
-# then. Matches telephony_twilio.py / telephony_plivo.py.
+# Speak a filler if an actual knowledge-base lookup hasn't produced anything
+# by then. Matches telephony_twilio.py / telephony_plivo.py.
 RETRIEVAL_FILLER_DELAY_SECONDS = 1.2
 
 
@@ -854,13 +854,11 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
 
             async def _cover_retrieval_delay():
                 nonlocal _last_filler
-                # RAG/KB lookups and LLM round-trips can occasionally run long
-                # before anything is said. If nothing real has been spoken
-                # within this window, say a filler phrase so the user doesn't
-                # hear dead air, mirroring the phone-call pipelines
-                # (telephony_twilio.py / telephony_plivo.py). On anything
-                # fast this never fires, so it no longer speaks on every
-                # turn the way the old unconditional pre-tool-call filler did.
+                # Only ever started around an actual knowledge-base lookup
+                # (see _dispatch_tool's internal_kb_search branch below) - a
+                # filler like "let me check that for you" only makes sense
+                # while the agent is genuinely consulting the KB, not while
+                # it's just thinking or running an unrelated tool.
                 await asyncio.sleep(RETRIEVAL_FILLER_DELAY_SECONDS)
                 category = classify_filler_category(transcript)
                 filler = pick_filler_phrase(agent, category, last_used=_last_filler)
@@ -871,9 +869,6 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
             def _cancel_retrieval_filler():
                 if _retrieval_filler_task and not _retrieval_filler_task.done():
                     _retrieval_filler_task.cancel()
-
-            if FILLER_PHRASES_ENABLED:
-                _retrieval_filler_task = asyncio.create_task(_cover_retrieval_delay())
 
             t1 = time.time()
             # No eager agent-KB fetch here - when the agent has eligible KB
@@ -971,10 +966,18 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                         from app.voice.llm_service import tool_steps_to_messages
 
                         async def _dispatch_tool(fn: dict | None, args: dict) -> str:
-                            # The retrieval filler (already running) covers a
-                            # slow webhook/calendar call; nothing extra to speak.
+                            nonlocal _retrieval_filler_task
                             if fn and fn.get("kind") == "internal_kb_search":
-                                result = await _execute_kb_search(args, transcript)
+                                # Only here does a filler ("let me check that
+                                # for you") make sense - started right around
+                                # the actual KB lookup, not for meeting/webhook
+                                # calls or while the LLM is just thinking.
+                                if FILLER_PHRASES_ENABLED:
+                                    _retrieval_filler_task = asyncio.create_task(_cover_retrieval_delay())
+                                try:
+                                    result = await _execute_kb_search(args, transcript)
+                                finally:
+                                    _cancel_retrieval_filler()
                                 print(f"[Agent Pipeline] KB search result: {result[:120]}")
                                 return result
                             if fn and fn.get("kind") in MEETING_KINDS:

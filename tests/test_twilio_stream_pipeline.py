@@ -1104,12 +1104,17 @@ class TestMidCallCrashMarksOutcomeFailed:
 
 
 class TestRetrievalFiller:
-    """When RAG/LLM latency exceeds RETRIEVAL_FILLER_DELAY_SECONDS (1.2s) with
-    nothing spoken yet, run_pipeline should say a filler phrase to cover the
-    gap instead of leaving the caller in silence."""
+    """Filler phrases ("let me check that for you") must only ever cover an
+    actual knowledge-base lookup - never a generic slow LLM turn, and never
+    a meeting/webhook tool call. A slow turn with no KB reference at all
+    should just stay quiet until the real reply is ready, no matter how long
+    it takes; only a slow search_knowledge_base call should get a filler."""
 
-    async def test_slow_llm_response_triggers_filler_phrase(self, mocker, mock_pipeline):
-        from app.voice.llm_service import FILLER_PHRASES
+    async def test_slow_plain_reply_with_no_kb_involved_gets_no_filler(self, mocker, mock_pipeline):
+        """Exceeding RETRIEVAL_FILLER_DELAY_SECONDS (1.2s) alone must not be
+        enough to trigger a filler - only a slow KB lookup should."""
+        from app.voice.llm_service import FILLER_PHRASES_BY_CATEGORY
+        all_fillers = [p for phrases in FILLER_PHRASES_BY_CATEGORY.values() for p in phrases]
 
         transcriber = _FakeStreamingTranscriber(transcript="tell me about my order")
         mocker.patch("app.voice.deepgram_service.get_streaming_transcriber", return_value=transcriber)
@@ -1128,7 +1133,9 @@ class TestRetrievalFiller:
 
         # Every call also has the built-in end_call tool now (see
         # app.telephony.shared.build_end_call_tool), so run_pipeline always
-        # takes the tool-aware detect_tool_call_stream path.
+        # takes the tool-aware detect_tool_call_stream path - but no KB tool
+        # is offered here (get_eligible_kb_documents defaults to [] in
+        # mock_pipeline), so there is nothing for the model to search.
         mocker.patch("app.voice.llm_service.detect_tool_call_stream", side_effect=slow_detect_tool_call_stream)
 
         from app.main import app
@@ -1140,10 +1147,9 @@ class TestRetrievalFiller:
             }))
             for _ in range(40):
                 ws.send_text(_mulaw_media_event())
-            # Give the watchdog (1.2s) + the slow fake LLM (1.5s) + TTS time
-            # to finish before the `with` block tears the socket down. Polls
-            # instead of a fixed sleep - a hardcoded duration flaked on a
-            # slower/loaded CI runner.
+            # Give the slow fake LLM (1.5s) + TTS time to finish before the
+            # `with` block tears the socket down. Polls instead of a fixed
+            # sleep - a hardcoded duration flaked on a slower/loaded CI runner.
             _wait_until(lambda: len(mock_pipeline["save_message_calls"]) >= 3, timeout=8.0)
             ws.send_text(json.dumps({"event": "stop", "streamSid": STREAM_SID}))
 
@@ -1154,9 +1160,70 @@ class TestRetrievalFiller:
         # call now, and it's always the first one, well before this turn's reply.
         full_reply = assistant_calls[-1][0][3]
 
-        assert any(phrase in full_reply for phrase in FILLER_PHRASES), (
-            f"expected a filler phrase to cover the slow LLM response, got: {full_reply!r}"
+        assert not any(phrase in full_reply for phrase in all_fillers), (
+            f"a slow turn with no KB lookup involved must not speak a filler, got: {full_reply!r}"
         )
-        assert "Here is your order status." in full_reply, (
+        assert full_reply == "Here is your order status."
+
+    async def test_slow_kb_search_triggers_filler_phrase(self, mocker, mock_pipeline):
+        """A slow search_knowledge_base tool call IS exactly the case a
+        filler should cover."""
+        import asyncio
+        from unittest.mock import AsyncMock
+        from app.voice.llm_service import FILLER_PHRASES_BY_CATEGORY
+        all_fillers = [p for phrases in FILLER_PHRASES_BY_CATEGORY.values() for p in phrases]
+
+        mocker.patch(
+            "app.telephony.shared.get_eligible_kb_documents",
+            new=AsyncMock(return_value=[{"id": "doc-1", "display_name": "Doc 1"}]),
+        )
+
+        async def slow_retrieve_phone_rag_context(*args, **kwargs):
+            await asyncio.sleep(1.5)  # longer than RETRIEVAL_FILLER_DELAY_SECONDS (1.2s)
+            return "The warranty covers one year.", []
+        mocker.patch("app.telephony.shared.retrieve_phone_rag_context", side_effect=slow_retrieve_phone_rag_context)
+
+        transcriber = _FakeStreamingTranscriber(transcript="what does the warranty cover")
+        mocker.patch("app.voice.deepgram_service.get_streaming_transcriber", return_value=transcriber)
+
+        async def fake_detect_speech(audio_bytes, sensitivity=0.5):
+            fake_detect_speech.n += 1
+            return fake_detect_speech.n <= 5
+        fake_detect_speech.n = 0
+        mocker.patch("app.voice.vad_service.detect_speech", side_effect=fake_detect_speech)
+
+        llm_turns = []
+
+        async def fake_detect_tool_call_stream(conv_messages, system, tools):
+            names = [t["function"]["name"] for t in tools]
+            llm_turns.append(names)
+            if len(llm_turns) == 1:
+                assert "search_knowledge_base" in names
+                yield ("tool", ("search_knowledge_base", {"query": "warranty"}, "call-1"))
+            else:
+                yield ("text", "It's covered for one year.")
+        mocker.patch("app.voice.llm_service.detect_tool_call_stream", side_effect=fake_detect_tool_call_stream)
+
+        from app.main import app
+        client = TestClient(app)
+        with client.websocket_connect("/twilio/stream") as ws:
+            ws.send_text(json.dumps({
+                "event": "start",
+                "start": {"streamSid": STREAM_SID, "customParameters": {"to": TEST_PHONE}},
+            }))
+            for _ in range(40):
+                ws.send_text(_mulaw_media_event())
+            _wait_until(lambda: len(mock_pipeline["save_message_calls"]) >= 3, timeout=8.0)
+            ws.send_text(json.dumps({"event": "stop", "streamSid": STREAM_SID}))
+
+        calls = mock_pipeline["save_message_calls"]
+        assistant_calls = [c for c in calls if c[0][2] == "assistant"]
+        assert assistant_calls, f"expected an assistant save_message call, got {calls}"
+        full_reply = assistant_calls[-1][0][3]
+
+        assert any(phrase in full_reply for phrase in all_fillers), (
+            f"expected a filler phrase to cover the slow KB lookup, got: {full_reply!r}"
+        )
+        assert "It's covered for one year." in full_reply, (
             f"expected the real reply to still be spoken after the filler, got: {full_reply!r}"
         )
