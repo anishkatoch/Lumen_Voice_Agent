@@ -59,6 +59,44 @@ def get_number_by_phone(phone_number: str) -> dict | None:
     return result.data[0] if result.data else None
 
 
+def _resolve_direction_conflicts(
+    phone_number: str, user_id: str, new_direction: str, exclude_id: str | None = None
+) -> list[dict]:
+    """A number can be inbound for one agent and outbound for another, but
+    never inbound (or outbound) for two agents at once - call routing can
+    only ever answer with one of them (see get_number_by_phone's own
+    most-recent-wins fallback, which this prevents from ever having to
+    apply). Any other active row for this phone_number whose direction
+    already overlaps with new_direction's capability is forced to 'none'
+    instead of being left as a silently-stale duplicate. Returns the rows
+    that were demoted, so the caller can warn whoever just made this change.
+    Matches both +-prefixed and bare forms, same as get_number_by_phone."""
+    wants_inbound = new_direction in ("inbound", "both")
+    wants_outbound = new_direction in ("outbound", "both")
+    if not wants_inbound and not wants_outbound:
+        return []
+    db = get_supabase()
+    candidates = list({phone_number, phone_number.lstrip("+"), "+" + phone_number.lstrip("+")})
+    query = (
+        db.table("plivo_phone_numbers")
+        .select("id, agent_id, direction")
+        .eq("user_id", user_id)
+        .in_("phone_number", candidates)
+        .eq("is_active", True)
+    )
+    if exclude_id:
+        query = query.neq("id", exclude_id)
+    demoted = []
+    for row in query.execute().data:
+        direction = row.get("direction", "both")
+        has_inbound = direction in ("inbound", "both")
+        has_outbound = direction in ("outbound", "both")
+        if (wants_inbound and has_inbound) or (wants_outbound and has_outbound):
+            db.table("plivo_phone_numbers").update({"direction": "none"}).eq("id", row["id"]).execute()
+            demoted.append(row)
+    return demoted
+
+
 def create_phone_number(
     user_id: str,
     phone_number: str,
@@ -66,12 +104,13 @@ def create_phone_number(
     plivo_account_id: str | None = None,
 ) -> dict:
     db = get_supabase()
+    phone_number = phone_number.strip()
     result = (
         db.table("plivo_phone_numbers")
         .insert(
             {
                 "user_id": user_id,
-                "phone_number": phone_number.strip(),
+                "phone_number": phone_number,
                 "friendly_name": friendly_name,
                 "plivo_account_id": plivo_account_id,
             }
@@ -80,6 +119,14 @@ def create_phone_number(
     )
     if not result.data:
         raise RuntimeError("Failed to add phone number")
+    # Deliberately no conflict check here: a brand-new row always starts at
+    # the DB's own direction='both' default (migration 0030) before anyone
+    # has actually assigned it a direction, and PlivoPhoneNumberCreate above
+    # has no direction field - there's nothing to resolve yet. Conflicts are
+    # only ever real once update_phone_number sets an explicit direction;
+    # checking here too would wrongly demote a legitimate existing inbound
+    # assignment the instant a second row for the same number is added,
+    # even if that new row is about to be set to outbound, not inbound.
     return result.data[0]
 
 
@@ -96,7 +143,12 @@ def update_phone_number(number_id: str, user_id: str, **fields) -> dict:
     )
     if not result.data:
         raise RuntimeError("Phone number not found")
-    return result.data[0]
+    row = result.data[0]
+    if "direction" in update:
+        demoted = _resolve_direction_conflicts(row["phone_number"], user_id, update["direction"], exclude_id=number_id)
+        if demoted:
+            row["_direction_conflicts"] = demoted
+    return row
 
 
 def attach_number_to_agent(number_id: str, user_id: str, agent_id: str) -> dict:

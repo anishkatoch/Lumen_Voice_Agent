@@ -24,6 +24,23 @@ from app.core.config import (
 router = APIRouter(tags=["telephony:plivo"])
 
 
+def _pop_direction_warning(row: dict) -> dict:
+    """create_phone_number/update_phone_number attach '_direction_conflicts'
+    (the other active rows they just had to demote to 'none') when a number
+    would otherwise have ended up inbound - or outbound - for two agents at
+    once. Surface that as a plain 'warning' string on the response instead
+    of a silent DB-only side effect, then strip the internal field."""
+    conflicts = row.pop("_direction_conflicts", None)
+    if conflicts:
+        ids = ", ".join(c["id"] for c in conflicts)
+        row["warning"] = (
+            f"This number was already active for that same direction on another assignment "
+            f"(number id(s): {ids}). That other assignment has been set to direction='none' "
+            f"so only one agent answers or dials out as this number."
+        )
+    return row
+
+
 class PlivoPhoneNumberCreate(BaseModel):
     phone_number: str
     friendly_name: Optional[str] = None
@@ -82,7 +99,7 @@ async def add_plivo_phone_number(
             asyncio.create_task(configure_number_webhook(
                 current_user["sub"], number["id"], auth_id, token, base
             ))
-        return number
+        return _pop_direction_warning(number)
     except RuntimeError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -97,9 +114,10 @@ async def update_plivo_phone_number_route(
     if "direction" in fields and fields["direction"] not in ("inbound", "outbound", "both", "none"):
         raise HTTPException(status_code=400, detail="direction must be inbound, outbound, both, or none")
     try:
-        return await asyncio.to_thread(
+        updated = await asyncio.to_thread(
             update_phone_number, number_id, current_user["sub"], **fields,
         )
+        return _pop_direction_warning(updated)
     except RuntimeError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
