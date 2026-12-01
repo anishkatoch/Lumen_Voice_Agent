@@ -21,7 +21,7 @@ RETRIEVAL_FILLER_DELAY_SECONDS = 1.2
 @router.websocket("/ws/{token}")
 async def websocket_endpoint(websocket: WebSocket, token: str):
     from app.core.websocket_manager import manager, UserSession, AgentState
-    from app.conversations.conversation_repo import create_conversation, enforce_session_cap, cleanup_expired_sessions, set_call_status, set_call_duration_and_cost
+    from app.conversations.conversation_repo import create_conversation, set_call_status, set_call_duration_and_cost
     from app.conversations.message_repo import save_message, get_session_messages
     from app.voice.deepgram_service import StreamingTranscriber, get_streaming_transcriber, transcribe_audio_smart
     from app.conversations.memory_repo import get_user_memory, upsert_user_memory
@@ -44,13 +44,6 @@ async def websocket_endpoint(websocket: WebSocket, token: str):
         return
 
     await websocket.accept()
-
-    # Session housekeeping - skip for guest users
-    is_guest = payload.get("user_metadata", {}).get("is_guest", False)
-    if not is_guest:
-        from app.core.config import SESSION_MAX_PER_USER, SESSION_EXPIRY_DAYS
-        await asyncio.to_thread(cleanup_expired_sessions, user_id, SESSION_EXPIRY_DAYS)
-        await asyncio.to_thread(enforce_session_cap, user_id, SESSION_MAX_PER_USER)
 
     conversation = await asyncio.to_thread(create_conversation, user_id)
     conversation_id = conversation["id"]
@@ -597,7 +590,7 @@ async def _run_realtime_agent_session(
 async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: str, docs: str = ""):
     """Voice session tied to a specific agent - uses agent system prompt + RAG over agent docs."""
     from app.core.websocket_manager import manager, UserSession, AgentState
-    from app.conversations.conversation_repo import create_conversation, enforce_session_cap, cleanup_expired_sessions, set_call_status, set_call_duration_and_cost
+    from app.conversations.conversation_repo import create_conversation, set_call_status, set_call_duration_and_cost
     from app.conversations.message_repo import save_message, get_session_messages
     from app.voice.deepgram_service import StreamingTranscriber, get_streaming_transcriber, transcribe_audio_smart
     from app.conversations.memory_repo import get_user_memory, upsert_user_memory
@@ -740,13 +733,6 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
         return
 
     await websocket.accept()
-
-    # Session housekeeping
-    is_guest = payload.get("user_metadata", {}).get("is_guest", False)
-    if not is_guest:
-        from app.core.config import SESSION_MAX_PER_USER, SESSION_EXPIRY_DAYS
-        await asyncio.to_thread(cleanup_expired_sessions, user_id, SESSION_EXPIRY_DAYS)
-        await asyncio.to_thread(enforce_session_cap, user_id, SESSION_MAX_PER_USER)
 
     # Create conversation linked to this agent
     from app.core.database import get_supabase
