@@ -23,12 +23,35 @@ out interchangeably. Protocol (empirically verified, see handoff notes):
 """
 import asyncio
 import json
+import re
 from app.core.config import FRONTIER_API_KEY
 
 _STREAM_URL = "wss://frontier-api.rhombee.com/ext/api/a/breaking-silence/stream"
 _ORIGIN = "https://frontier-api.rhombee.com"
 _READY_TIMEOUT = 10.0   # bounded wait for a free slot if the server is busy
 _FINAL_TIMEOUT = 2.0    # mirrors Deepgram's finalize-flush cap
+
+# Found live on real phone calls (2026-12-02): on some turns the server's
+# segment.text comes back as a placeholder/status string instead of an
+# actual transcript - e.g. "Content is not available." where no real speech
+# was ever said. Mirrors the openai_whisper_service.py prompt-echo guard -
+# treat a known-bad result as no-speech rather than handing it to the LLM
+# as if the caller had actually said it.
+_JUNK_TRANSCRIPTS = {
+    "content is not available",
+    "content not available",
+    "no content available",
+    "short",
+    "audio too short",
+    "no speech detected",
+    "no audio detected",
+}
+_PUNCT_RE = re.compile(r"[^\w\s]")
+
+
+def _looks_like_junk(text: str) -> bool:
+    normalized = _PUNCT_RE.sub("", text.strip().lower())
+    return normalized in _JUNK_TRANSCRIPTS
 
 
 class FrontierStreamingTranscriber:
@@ -174,9 +197,11 @@ class FrontierStreamingTranscriber:
                 self._reader_task = None
             asyncio.create_task(self._close_connection(ws))
         result = (self._transcript or self._last_partial or "").strip()
-        if result:
+        if result and not _looks_like_junk(result):
             print(f"[Frontier STT] Live transcript: {result}")
             return result
+        if result:
+            print(f"[Frontier STT] Discarded junk-looking transcript: {result!r}")
         return None
 
     def get_last_partial(self) -> str | None:
