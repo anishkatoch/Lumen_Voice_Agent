@@ -157,6 +157,52 @@ describe("useVoiceAgent.connect", () => {
   });
 });
 
+describe("useVoiceAgent chat mode", () => {
+  it("never auto-starts the mic and mutes incoming audio frames", async () => {
+    const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));
+    localStorage.setItem("access_token", `header.${payload}.sig`);
+
+    const { result } = renderHook(() => useVoiceAgent());
+    await act(async () => {
+      await result.current.connect({ mode: "chat" });
+    });
+    const ws = MockWebSocket.instances[0];
+    act(() => ws.simulateOpen());
+    act(() => ws.simulateMessage({ type: "ready", conversation_id: "conv-9" }));
+
+    await waitFor(() => expect(result.current.state).toBe("LISTENING"));
+    // Mic auto-start only fires in "audio" mode.
+    expect(result.current.isMicActive).toBe(false);
+
+    // A binary audio frame must not reach scheduleChunk (which would throw -
+    // the stubbed AudioContext has no createBuffer) and audio_end must still
+    // complete the server's playback handshake even though nothing played.
+    act(() => { ws.onmessage?.({ data: new ArrayBuffer(4) }); });
+    act(() => ws.simulateMessage({ type: "audio_end" }));
+
+    await waitFor(() => {
+      expect(ws.sent.some(m => typeof m === "string" && m.includes("playback_ended"))).toBe(true);
+    });
+    expect(result.current.error).toBeNull();
+  });
+
+  it("sends typed text over the socket via sendTextMessage", async () => {
+    const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));
+    localStorage.setItem("access_token", `header.${payload}.sig`);
+
+    const { result } = renderHook(() => useVoiceAgent());
+    await act(async () => {
+      await result.current.connect({ mode: "chat" });
+    });
+    const ws = MockWebSocket.instances[0];
+    act(() => ws.simulateOpen());
+
+    act(() => result.current.sendTextMessage("hello there"));
+
+    expect(ws.sent).toContainEqual(JSON.stringify({ type: "text_input", text: "hello there" }));
+  });
+});
+
 describe("useVoiceAgent.disconnect", () => {
   it("clears chat, transcript and conversationId", async () => {
     const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));

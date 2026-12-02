@@ -101,6 +101,8 @@ function IconSprite() {
         <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L18.4 9.6a2.1 2.1 0 0 0-3-3L5 17v3Z" /><path d="M13.8 6.8l3.4 3.4" /></symbol>
         <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="16" rx="2.2" /><path d="M8 3v4M16 3v4M3.5 10h17" /></symbol>
         <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 3v18" /><path d="M5 4h12l-2.5 4L17 12H5" /></symbol>
+        <symbol id="i-message" viewBox="0 0 24 24"><path d="M4 4.8h16v11.4H8.6L4 20V4.8Z" /></symbol>
+        <symbol id="i-send" viewBox="0 0 24 24"><path d="M21 3 10 14" /><path d="M21 3l-6.5 18-4-9-9-4Z" /></symbol>
       </defs>
     </svg>
   );
@@ -701,13 +703,17 @@ function Section({ title, children, extra, overflowVisible }: { title: string; c
 function VoiceDock({ agentId, agentName, docIds }: { agentId: string; agentName: string; docIds: string[] }) {
   const {
     state, connected, chat, error, connect, disconnect, startMic, stopMic, isMicActive,
-    inputDevices, selectedDeviceId, setInputDevice,
+    inputDevices, selectedDeviceId, setInputDevice, sendTextMessage,
   } = useVoiceAgent();
+  const [mode, setMode] = useState<"audio" | "chat">("audio");
+  const [chatInput, setChatInput] = useState("");
   const orbRef = useRef<HTMLDivElement>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   const isIdle = !connected;
-  const isPaused = connected && !isMicActive;
+  // Chat mode never touches the mic, so "paused" (the audio-only
+  // resume/stop toggle) only ever applies while testing with audio.
+  const isPaused = mode === "audio" && connected && !isMicActive;
 
   useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }, [chat]);
 
@@ -748,9 +754,24 @@ function VoiceDock({ agentId, agentName, docIds }: { agentId: string; agentName:
     wrap.querySelectorAll("line").forEach(l => { (l as SVGLineElement).style.animationPlayState = active ? "running" : "paused"; });
   }, [state]);
 
-  const handleStart = useCallback(() => connect({ agentId, docIds: docIds.length > 0 ? docIds : undefined }), [connect, agentId, docIds]);
+  const handleStart = useCallback(
+    () => connect({ agentId, docIds: docIds.length > 0 ? docIds : undefined, mode }),
+    [connect, agentId, docIds, mode]
+  );
+
+  const handleSend = useCallback(() => {
+    const text = chatInput.trim();
+    if (!text || state !== "LISTENING") return;
+    sendTextMessage(text);
+    setChatInput("");
+  }, [chatInput, state, sendTextMessage]);
 
   const statusLabel = () => {
+    if (mode === "chat") {
+      if (state === "PROCESSING") return "Thinking...";
+      if (state === "SPEAKING") return "Replying...";
+      return "Ready";
+    }
     if (state === "LISTENING") return "Listening...";
     if (state === "PROCESSING") return "Thinking...";
     if (state === "SPEAKING") return "Speaking...";
@@ -761,18 +782,28 @@ function VoiceDock({ agentId, agentName, docIds }: { agentId: string; agentName:
   return (
     <div className="dock">
       <div className="dock-top">
-        <span className="dock-label">Audio <span className="test-tag">TEST</span></span>
+        <div className="dock-tabs">
+          <button type="button" className={`dock-tab${mode === "audio" ? " active" : ""}`} disabled={!isIdle} onClick={() => setMode("audio")}>
+            <Icon name="mic" size={13} />Audio <span className="test-tag">TEST</span>
+          </button>
+          <button type="button" className={`dock-tab${mode === "chat" ? " active" : ""}`} disabled={!isIdle} onClick={() => setMode("chat")}>
+            <Icon name="message" size={13} />Chat <span className="test-tag">TEST</span>
+          </button>
+        </div>
         <span className="conn-status"><span className={`conn-dot${connected ? " on" : ""}`} />{connected ? "Connected" : "Not connected"}</span>
       </div>
       <div className="orb-area">
         <div className="orb-wrap" ref={orbRef}>
-          <div className="orb-center"><Icon name="mic" /></div>
+          <div className="orb-center"><Icon name={mode === "chat" ? "message" : "mic"} /></div>
         </div>
         {isIdle ? (
           <>
-            <div className="dock-talk">Talk to {agentName}</div>
+            <div className="dock-talk">{mode === "chat" ? `Chat with ${agentName}` : `Talk to ${agentName}`}</div>
             <div className="dock-sub">Test your prompt, functions, and knowledge live.</div>
-            <span className="mic-chip"><Icon name="mic" size={13} />Mic ready</span>
+            <span className="mic-chip">
+              <Icon name={mode === "chat" ? "message" : "mic"} size={13} />
+              {mode === "chat" ? "Chat ready" : "Mic ready"}
+            </span>
           </>
         ) : (
           <div className="mic-chip" style={{ marginTop: 4 }}>{statusLabel()}</div>
@@ -795,7 +826,7 @@ function VoiceDock({ agentId, agentName, docIds }: { agentId: string; agentName:
         </div>
       )}
 
-      {inputDevices.length > 0 && (
+      {mode === "audio" && inputDevices.length > 0 && (
         <div className="field" style={{ marginTop: 14, marginBottom: 0 }}>
           <label style={{ fontSize: 11, color: "var(--rail-ink-muted)" }}>Microphone</label>
           <select className="select" value={selectedDeviceId} onChange={e => setInputDevice(e.target.value)}>
@@ -813,7 +844,27 @@ function VoiceDock({ agentId, agentName, docIds }: { agentId: string; agentName:
       {error && <div className="dock-error">{error}</div>}
 
       {isIdle ? (
-        <button className="talk-btn" onClick={handleStart}><Icon name="mic" />Start talking</button>
+        <button className="talk-btn" onClick={handleStart}>
+          <Icon name={mode === "chat" ? "message" : "mic"} />
+          {mode === "chat" ? "Start chat" : "Start talking"}
+        </button>
+      ) : mode === "chat" ? (
+        <>
+          <div className="dock-chat-input">
+            <input
+              className="input"
+              value={chatInput}
+              onChange={e => setChatInput(e.target.value)}
+              onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); handleSend(); } }}
+              placeholder={state === "LISTENING" ? "Type a message..." : "Waiting for reply..."}
+              disabled={state !== "LISTENING"}
+            />
+            <button type="button" className="dock-send-btn" onClick={handleSend} disabled={state !== "LISTENING" || !chatInput.trim()}>
+              <Icon name="send" size={15} />
+            </button>
+          </div>
+          <button className="talk-btn is-danger" style={{ marginTop: 8 }} onClick={disconnect}><Icon name="x" />End chat</button>
+        </>
       ) : (
         <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
           {isPaused ? (

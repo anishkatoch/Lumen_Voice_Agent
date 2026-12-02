@@ -320,6 +320,11 @@ body {
 .lumenc .dock::before { content: ""; position: absolute; inset: 0; background: radial-gradient(120% 90% at 50% -10%, rgba(140,124,255,.25), transparent 60%); pointer-events: none; }
 .lumenc .dock-top { display: flex; align-items: center; justify-content: space-between; position: relative; }
 .lumenc .dock-label { display: flex; align-items: center; gap: 8px; font-size: 11.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--rail-ink-muted); }
+.lumenc .dock-tabs { display: flex; gap: 2px; background: rgba(255,255,255,.05); border-radius: var(--r-pill); padding: 3px; }
+.lumenc .dock-tab { display: flex; align-items: center; gap: 6px; background: transparent; border: none; color: var(--rail-ink-muted); font-size: 11px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; padding: 5px 9px; border-radius: var(--r-pill); cursor: pointer; }
+.lumenc .dock-tab .icon { width: 12px; height: 12px; }
+.lumenc .dock-tab.active { background: rgba(255,255,255,.12); color: var(--rail-ink); }
+.lumenc .dock-tab:disabled { cursor: default; }
 .lumenc .test-tag { background: rgba(140,124,255,.18); color: var(--rail-accent); padding: 2px 8px; border-radius: var(--r-pill); font-size: 10px; letter-spacing: .04em; }
 .lumenc .conn-status { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--rail-ink-muted); }
 .lumenc .conn-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-faint); }
@@ -347,6 +352,11 @@ body {
 .lumenc .dock-chat .bubble-row.user .bubble { background: var(--rail-accent); color: #15101F; border-bottom-right-radius: 4px; }
 .lumenc .dock-chat .bubble-row.agent .bubble { background: rgba(255,255,255,.06); color: var(--rail-ink); border-bottom-left-radius: 4px; }
 .lumenc .dock-error { margin-top: 10px; padding: 8px 12px; border-radius: var(--r-md); background: rgba(240,121,111,.15); color: #F0796F; font-size: 12px; text-align: center; }
+.lumenc .dock-chat-input { display: flex; gap: 8px; margin-top: 16px; }
+.lumenc .dock-chat-input .input { flex: 1; margin-bottom: 0; }
+.lumenc .dock-send-btn { width: 40px; height: 40px; flex: none; border-radius: 50%; border: none; background: var(--rail-accent); color: #fff; display: flex; align-items: center; justify-content: center; }
+.lumenc .dock-send-btn:disabled { opacity: .4; cursor: default; }
+.lumenc .dock-send-btn .icon { width: 15px; height: 15px; }
 
 /* knowledge base */
 .lumenc .storage-card { padding: 16px 18px; margin-bottom: 16px; }

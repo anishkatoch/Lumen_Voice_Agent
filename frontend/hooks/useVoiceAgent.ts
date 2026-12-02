@@ -5,6 +5,7 @@ import { getToken } from "@/lib/auth";
 
 export type AgentState = "IDLE" | "LISTENING" | "PROCESSING" | "SPEAKING";
 export type RagScope = "personal" | "global" | "both";
+export type AgentMode = "audio" | "chat";
 
 export interface ChatEntry {
   id: string;
@@ -50,6 +51,10 @@ export function useVoiceAgent() {
   // startMic without depending on it directly (which would recreate both of
   // those on every mic start/stop and complicate their own dependencies).
   const startMicRef = useRef<() => void>(() => {});
+  // "chat" mode runs the same agent pipeline over text_input but skips the
+  // mic auto-start and mutes the TTS audio stream, so a chat test session
+  // never requests microphone permission or plays sound.
+  const modeRef = useRef<AgentMode>("audio");
 
   // Input device picker: which mic to use, and the list to choose from.
   // Labels are blank until mic permission has been granted once, so this is
@@ -200,7 +205,8 @@ export function useVoiceAgent() {
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const connect = useCallback(async (opts?: { agentId?: string; docIds?: string[] }) => {
+  const connect = useCallback(async (opts?: { agentId?: string; docIds?: string[]; mode?: AgentMode }) => {
+    modeRef.current = opts?.mode ?? "audio";
     let token = getToken();
     console.log("[WS] connect() called, token present:", !!token);
     if (!token) {
@@ -268,7 +274,11 @@ export function useVoiceAgent() {
 
     ws.onmessage = (ev) => {
       if (ev.data instanceof ArrayBuffer) {
-        scheduleChunk(new Uint8Array(ev.data));
+        // Chat mode never schedules playback - audio_end still arrives and
+        // markServerDone() reports playback_ended immediately since nothing
+        // was ever scheduled, so the backend turn-taking handshake still
+        // completes correctly without any sound being played.
+        if (modeRef.current === "audio") scheduleChunk(new Uint8Array(ev.data));
         return;
       }
 
@@ -462,7 +472,7 @@ export function useVoiceAgent() {
   // This makes connect() a single one-button action - no separate mic tap needed.
   const micAutoStartedRef = useRef(false);
   useEffect(() => {
-    if (connected && state === "LISTENING" && !isMicActive && !micAutoStartedRef.current) {
+    if (modeRef.current === "audio" && connected && state === "LISTENING" && !isMicActive && !micAutoStartedRef.current) {
       micAutoStartedRef.current = true;
       startMic();
     }
