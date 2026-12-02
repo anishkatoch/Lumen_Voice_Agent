@@ -265,7 +265,7 @@ class TestGreetingBehavior:
         mocker.patch("app.agents.agent_repo.get_agent", return_value=_agent(
             name="Lumen", first_message_enabled=True, first_message="",
         ))
-        transcriber = _FakeStreamingTranscriber(transcript="hello")
+        transcriber = _FakeStreamingTranscriber(transcript="what are your hours")
         mocker.patch("app.voice.deepgram_service.get_streaming_transcriber", return_value=transcriber)
 
         call_count = {"n": 0}
@@ -303,7 +303,7 @@ class TestGreetingBehavior:
         mocker.patch("app.agents.agent_repo.get_agent", return_value=_agent(
             first_message_enabled=False, first_message="Hi there, how can I help?",
         ))
-        transcriber = _FakeStreamingTranscriber(transcript="hello")
+        transcriber = _FakeStreamingTranscriber(transcript="what are your hours")
         mocker.patch("app.voice.deepgram_service.get_streaming_transcriber", return_value=transcriber)
 
         call_count = {"n": 0}
@@ -1227,3 +1227,106 @@ class TestRetrievalFiller:
         assert "It's covered for one year." in full_reply, (
             f"expected the real reply to still be spoken after the filler, got: {full_reply!r}"
         )
+
+
+class TestFastReply:
+    """A bare goodbye/thanks/greeting should get an instant reply with no
+    RAG/LLM round trip at all (app.voice.fast_reply_service), while anything
+    else - even something short - must still go through the real pipeline
+    unchanged. 'bye' should also schedule the same hangup the end_call tool
+    would, without waiting for the LLM to decide to call it."""
+
+    def _drive(self, mocker, mock_pipeline, transcript, llm_should_be_called):
+        transcriber = _FakeStreamingTranscriber(transcript=transcript)
+        mocker.patch("app.voice.deepgram_service.get_streaming_transcriber", return_value=transcriber)
+
+        call_count = {"n": 0}
+
+        async def fake_detect_speech(audio_bytes, sensitivity=0.5):
+            call_count["n"] += 1
+            return call_count["n"] <= 5
+        mocker.patch("app.voice.vad_service.detect_speech", side_effect=fake_detect_speech)
+
+        llm_calls = {"n": 0}
+
+        async def fake_detect_tool_call_stream(conv_messages, system, tools):
+            llm_calls["n"] += 1
+            yield ("text", "This went through the real pipeline.")
+        mocker.patch("app.voice.llm_service.detect_tool_call_stream", side_effect=fake_detect_tool_call_stream)
+
+        from app.main import app
+        client = TestClient(app)
+        with client.websocket_connect("/twilio/stream") as ws:
+            ws.send_text(json.dumps({
+                "event": "start",
+                "start": {"streamSid": STREAM_SID, "customParameters": {"to": TEST_PHONE}},
+            }))
+            for _ in range(40):
+                ws.send_text(_mulaw_media_event())
+            _wait_until(lambda: len(mock_pipeline["save_message_calls"]) >= 3)
+            ws.send_text(json.dumps({"event": "stop", "streamSid": STREAM_SID}))
+
+        assert (llm_calls["n"] > 0) == llm_should_be_called, (
+            f"transcript={transcript!r}: expected detect_tool_call_stream called={llm_should_be_called}, "
+            f"got {llm_calls['n']} calls"
+        )
+        return mock_pipeline["save_message_calls"]
+
+    def test_bare_goodbye_gets_instant_reply_with_no_llm_call(self, mocker, mock_pipeline):
+        calls = self._drive(mocker, mock_pipeline, "bye", llm_should_be_called=False)
+        assistant_calls = [c for c in calls if c[0][2] == "assistant"]
+        user_calls = [c for c in calls if c[0][2] == "user"]
+        # Greeting is also "assistant" and lands first - the fast reply is
+        # the LAST assistant save, and the ONLY user save is the "bye" itself
+        # (order: greeting, user "bye", fast reply - never out of order).
+        assert user_calls and user_calls[-1][0][3] == "bye"
+        assert "This went through the real pipeline." not in assistant_calls[-1][0][3]
+        assert assistant_calls[-1][0][3] != calls[0][0][3], "fast reply must not just repeat the greeting"
+
+    def test_bare_thanks_gets_instant_reply_with_no_llm_call(self, mocker, mock_pipeline):
+        calls = self._drive(mocker, mock_pipeline, "thank you", llm_should_be_called=False)
+        assistant_calls = [c for c in calls if c[0][2] == "assistant"]
+        assert "This went through the real pipeline." not in assistant_calls[-1][0][3]
+
+    def test_real_question_is_never_fast_pathed(self, mocker, mock_pipeline):
+        calls = self._drive(mocker, mock_pipeline, "what are your hours", llm_should_be_called=True)
+        assistant_calls = [c for c in calls if c[0][2] == "assistant"]
+        assert "This went through the real pipeline." in assistant_calls[-1][0][3]
+
+    def test_a_longer_sentence_containing_bye_is_never_fast_pathed(self, mocker, mock_pipeline):
+        """classify_fast_intent must only match a WHOLE short utterance, never
+        a substring inside a longer one - "bye" appearing in a real sentence
+        must not short-circuit it."""
+        calls = self._drive(
+            mocker, mock_pipeline,
+            "before I say bye can you also check my order status",
+            llm_should_be_called=True,
+        )
+        assistant_calls = [c for c in calls if c[0][2] == "assistant"]
+        assert "This went through the real pipeline." in assistant_calls[-1][0][3]
+
+    def test_admin_kill_switch_disables_fast_reply(self, mocker, mock_pipeline):
+        """fast_reply_enabled=false must fall back to the normal pipeline
+        even for an exact 'bye'."""
+        def fake_admin_get(key):
+            if key == "fast_reply_enabled":
+                return "false"
+            return "true"
+        mocker.patch("app.admin.admin_config_service.get", side_effect=fake_admin_get)
+        calls = self._drive(mocker, mock_pipeline, "bye", llm_should_be_called=True)
+        assistant_calls = [c for c in calls if c[0][2] == "assistant"]
+        assert "This went through the real pipeline." in assistant_calls[-1][0][3]
+
+    def test_goodbye_schedules_a_hangup_like_the_end_call_tool_does(self, mocker, mock_pipeline):
+        """A fast-pathed 'bye' must still schedule a hangup via
+        schedule_end_call, the same mechanism the LLM-driven end_call tool
+        uses - just without waiting for the LLM to decide to call it."""
+        scheduled = []
+
+        def fake_schedule_end_call(set_requested):
+            scheduled.append(set_requested)
+            return mocker.MagicMock(done=lambda: True)
+        mocker.patch("app.telephony.shared.schedule_end_call", side_effect=fake_schedule_end_call)
+
+        self._drive(mocker, mock_pipeline, "bye", llm_should_be_called=False)
+        assert scheduled, "expected a fast-pathed 'bye' to call schedule_end_call, same as the end_call tool"

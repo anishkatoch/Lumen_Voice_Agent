@@ -60,6 +60,7 @@ interface AdminConfig {
   turn_heuristic_enabled: string;
   filler_phrases_enabled: string;
   end_call_tool_enabled: string;
+  fast_reply_enabled: string;
 }
 
 interface TurnHeuristicWords {
@@ -757,6 +758,22 @@ function ProvidersTab({ config, status, onSave }: {
         <div style={{ marginTop: 14 }}>
           <RadioGroup label="Let agents end calls automatically" value={local.end_call_tool_enabled}
             onChange={set("end_call_tool_enabled")}
+            options={[{ value: "true", label: "On" }, { value: "false", label: "Off" }]} />
+        </div>
+      </Section>
+
+      <Section title="Fast replies">
+        <Notice>
+          A bare goodbye, thanks, or greeting (&quot;bye&quot;, &quot;thank you&quot;, &quot;hi&quot;) gets an
+          instant spoken reply with no knowledge-base lookup or LLM call at all - a &quot;bye&quot; also
+          schedules the same hangup the end_call tool would, just without waiting on the LLM to decide
+          to call it. Only exact, unambiguous turns match; anything longer or less clear still goes
+          through the normal pipeline. Turn this off here for every agent, existing and future, if a
+          fast reply ever fires on something it shouldn&apos;t.
+        </Notice>
+        <div style={{ marginTop: 14 }}>
+          <RadioGroup label="Instant goodbye / thanks / greeting replies" value={local.fast_reply_enabled}
+            onChange={set("fast_reply_enabled")}
             options={[{ value: "true", label: "On" }, { value: "false", label: "Off" }]} />
         </div>
       </Section>

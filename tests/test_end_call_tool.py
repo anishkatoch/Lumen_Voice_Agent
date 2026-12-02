@@ -171,7 +171,7 @@ class TestEndCallOfferedByDefault:
     (either one is enough to remove it - see the two tests below)."""
 
     def test_present_in_tools_passed_to_the_model_by_default(self, mocker, mock_pipeline):
-        transcriber = _FakeStreamingTranscriber(transcript="hello")
+        transcriber = _FakeStreamingTranscriber(transcript="what are your hours")
         mocker.patch("app.voice.deepgram_service.get_streaming_transcriber", return_value=transcriber)
         mocker.patch("app.voice.vad_service.detect_speech", side_effect=_fake_detect_speech_factory())
 
@@ -204,7 +204,7 @@ class TestEndCallOfferedByDefault:
         _tool_functions must end up empty - proving the tool was actually
         left out, not just hidden - so run_pipeline takes the pre-existing
         no-tools generate_response_stream path instead of the tool-aware one."""
-        transcriber = _FakeStreamingTranscriber(transcript="hello")
+        transcriber = _FakeStreamingTranscriber(transcript="what are your hours")
         mocker.patch("app.voice.deepgram_service.get_streaming_transcriber", return_value=transcriber)
         mocker.patch("app.voice.vad_service.detect_speech", side_effect=_fake_detect_speech_factory())
 
@@ -258,7 +258,7 @@ class TestEndCallOfferedByDefault:
         UI has to actually take effect, not just the global one."""
         mocker.patch("app.agents.agent_repo.get_agent", return_value=_agent(end_call_tool_enabled=False))
 
-        transcriber = _FakeStreamingTranscriber(transcript="hello")
+        transcriber = _FakeStreamingTranscriber(transcript="what are your hours")
         mocker.patch("app.voice.deepgram_service.get_streaming_transcriber", return_value=transcriber)
         mocker.patch("app.voice.vad_service.detect_speech", side_effect=_fake_detect_speech_factory())
         mocker.patch("app.admin.admin_config_service.get", return_value="true")

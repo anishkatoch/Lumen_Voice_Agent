@@ -60,9 +60,9 @@ DEFAULTS: dict[str, str] = {
     # the plain silence timer alone. See app/voice/turn_heuristics.py.
     "turn_heuristic_enabled": "true",
     # Spoken filler phrases ("let me check that for you") played while a call
-    # is waiting on a knowledge-base lookup or a slow LLM turn, so the caller
-    # doesn't hear dead air. "false" turns this off for every agent, existing
-    # and future, regardless of that agent's own filler_phrases field.
+    # is waiting on an actual knowledge-base lookup, so the caller doesn't
+    # hear dead air. "false" turns this off for every agent, existing and
+    # future, regardless of that agent's own filler_phrases field.
     "filler_phrases_enabled": "true",
     # Lets the model end a phone call itself (the end_call tool, offered on
     # every call by default - see app.telephony.shared.build_end_call_tool)
@@ -70,6 +70,12 @@ DEFAULTS: dict[str, str] = {
     # kill switch for every agent, existing and future, if anything about
     # automatic hangups misbehaves in production.
     "end_call_tool_enabled": "true",
+    # Instant, no-LLM replies for a bare goodbye/thanks/greeting (see
+    # app.voice.fast_reply_service) - skips the RAG+LLM round trip entirely
+    # for these unambiguous turns. "false" is an instant kill switch for
+    # every agent, existing and future, if a fast reply ever fires on
+    # something it shouldn't have.
+    "fast_reply_enabled": "true",
 }
 
 

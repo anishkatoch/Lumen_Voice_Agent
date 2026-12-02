@@ -673,6 +673,7 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
     from app.admin.admin_config_service import get as get_admin_config
     _realtime_active = await asyncio.to_thread(get_admin_config, "voice_pipeline") == "realtime"
     FILLER_PHRASES_ENABLED = (await asyncio.to_thread(get_admin_config, "filler_phrases_enabled")) != "false"
+    FAST_REPLY_ENABLED = (await asyncio.to_thread(get_admin_config, "fast_reply_enabled")) != "false"
 
     async def _execute_webhook(fn: dict, args: dict) -> str:
         """Call the configured webhook and return its response as a JSON string.
@@ -768,6 +769,9 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
     # Last filler phrase actually spoken, so the next one can avoid repeating
     # it back-to-back - see pick_filler_phrase in app/voice/llm_service.py.
     _last_filler: str | None = None
+    # Same anti-repeat purpose, for the fast no-LLM goodbye/thanks/greeting
+    # replies - see pick_fast_reply in app/voice/fast_reply_service.py.
+    _last_fast_reply: str | None = None
 
     await manager.send_json(websocket, {
         "type": "ready",
@@ -869,6 +873,32 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
             def _cancel_retrieval_filler():
                 if _retrieval_filler_task and not _retrieval_filler_task.done():
                     _retrieval_filler_task.cancel()
+
+            if FAST_REPLY_ENABLED:
+                nonlocal _last_fast_reply
+                from app.voice.fast_reply_service import classify_fast_intent, pick_fast_reply
+                fast_category = classify_fast_intent(transcript)
+                if fast_category:
+                    # Unambiguous turn (bare goodbye/thanks/greeting) - skip
+                    # the RAG+LLM round trip entirely and answer instantly.
+                    reply_text = pick_fast_reply(fast_category, last_used=_last_fast_reply)
+                    _last_fast_reply = reply_text
+                    print(f"[Agent Pipeline] Fast reply ({fast_category}): {reply_text!r}")
+                    _save_fast_user_task = asyncio.create_task(
+                        asyncio.to_thread(save_message, conversation_id, user_id, "user", transcript)
+                    )
+                    await _speak_filler_audio(reply_text)
+                    await manager.send_json(websocket, {"type": "reply", "text": reply_text})
+                    # Wait for the user save before the assistant save so the
+                    # two can never land out of order.
+                    try:
+                        await _save_fast_user_task
+                    except Exception:
+                        pass
+                    await asyncio.to_thread(save_message, conversation_id, user_id, "assistant", reply_text)
+                    session.state = AgentState.LISTENING
+                    await manager.send_json(websocket, {"type": "state", "state": "LISTENING"})
+                    return
 
             t1 = time.time()
             # No eager agent-KB fetch here - when the agent has eligible KB

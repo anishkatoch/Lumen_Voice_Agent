@@ -101,7 +101,7 @@ def mock_pipeline(mocker):
 
 class TestPlivoEndCallOfferedByDefault:
     def test_present_in_tools_passed_to_the_model_by_default(self, mocker, mock_pipeline):
-        transcriber = _FakeStreamingTranscriber(transcript="hello")
+        transcriber = _FakeStreamingTranscriber(transcript="what are your hours")
         mocker.patch("app.voice.deepgram_service.get_streaming_transcriber", return_value=transcriber)
         mocker.patch("app.voice.vad_service.detect_speech", side_effect=_fake_detect_speech_factory())
 

@@ -502,6 +502,9 @@ async def twilio_stream_endpoint(websocket: WebSocket):
     # Last filler phrase actually spoken, so the next one can avoid
     # repeating it back-to-back - see pick_filler_phrase in llm_service.py.
     _last_filler: str | None = None
+    # Same anti-repeat purpose, for the fast no-LLM goodbye/thanks/greeting
+    # replies - see pick_fast_reply in app/voice/fast_reply_service.py.
+    _last_fast_reply: str | None = None
     _dg_stream = None       # active StreamingTranscriber (opened on first speech chunk)
     _active_task: asyncio.Task | None = None  # current greeting/run_pipeline task, cancellable on barge-in
     _barge_in_streak = 0    # consecutive chunks over threshold while agent is speaking/processing
@@ -750,7 +753,7 @@ async def twilio_stream_endpoint(websocket: WebSocket):
               f"caller's speech is gated by the barge-in threshold, not normal listening, until this resolves")
 
     async def run_pipeline(user_message: str, gen: int):
-        nonlocal is_processing
+        nonlocal is_processing, _end_call_task, _last_fast_reply
         is_processing = True
         full_reply_parts: list[str] = []
         _retrieval_filler_task: asyncio.Task | None = None
@@ -780,6 +783,40 @@ async def twilio_stream_endpoint(websocket: WebSocket):
             await _speak(text, gen)
 
         try:
+            if FAST_REPLY_ENABLED:
+                from app.voice.fast_reply_service import classify_fast_intent, pick_fast_reply
+                fast_category = classify_fast_intent(user_message)
+                if fast_category:
+                    # Unambiguous turn (bare goodbye/thanks/greeting) - skip
+                    # the RAG+LLM round trip entirely and answer instantly.
+                    reply_text = pick_fast_reply(fast_category, last_used=_last_fast_reply)
+                    _last_fast_reply = reply_text
+                    print(f"[Twilio] Fast reply ({fast_category}): {reply_text!r}")
+                    _save_fast_user_task = asyncio.create_task(
+                        asyncio.to_thread(save_message, conversation_id, user_id, "user", user_message)
+                    )
+                    await _speak(reply_text, gen)
+                    # Wait for the user save before the assistant save so the
+                    # two can never land out of order (found live with "hello"
+                    # fast-pathing ahead of its own background save).
+                    try:
+                        await _save_fast_user_task
+                    except Exception:
+                        pass
+                    await asyncio.to_thread(save_message, conversation_id, user_id, "assistant", reply_text)
+                    if fast_category == "goodbye" and END_CALL_ALLOWED:
+                        from app.telephony.shared import schedule_end_call, END_CALL_GRACE_SECONDS
+                        print(f"[Twilio] Fast goodbye - ending call in {END_CALL_GRACE_SECONDS}s "
+                              f"unless the caller speaks again")
+                        if _end_call_task and not _end_call_task.done():
+                            _end_call_task.cancel()
+
+                        def _mark_end_call():
+                            nonlocal _end_call_requested
+                            _end_call_requested = True
+                        _end_call_task = schedule_end_call(_mark_end_call)
+                    return
+
             # History fetch and user-message save are independent Supabase
             # round trips - run the save in the background (the turn already
             # has the user's text in hand) instead of paying two sequential
@@ -980,12 +1017,14 @@ async def twilio_stream_endpoint(websocket: WebSocket):
                 from app.admin.admin_config_service import get as get_admin_config
                 TURN_HEURISTIC_ENABLED = (await asyncio.to_thread(get_admin_config, "turn_heuristic_enabled")) != "false"
                 FILLER_PHRASES_ENABLED = (await asyncio.to_thread(get_admin_config, "filler_phrases_enabled")) != "false"
+                FAST_REPLY_ENABLED = (await asyncio.to_thread(get_admin_config, "fast_reply_enabled")) != "false"
                 # Offered by default on every call - gated by both the
                 # admin-wide kill switch and this agent's own toggle (the
                 # "Custom functions" card in the agents UI), either of which
                 # can turn it off. See app.telephony.shared.build_end_call_tool.
-                if (await asyncio.to_thread(get_admin_config, "end_call_tool_enabled")) != "false" \
-                        and agent.get("end_call_tool_enabled", True) is not False:
+                END_CALL_ALLOWED = (await asyncio.to_thread(get_admin_config, "end_call_tool_enabled")) != "false" \
+                    and agent.get("end_call_tool_enabled", True) is not False
+                if END_CALL_ALLOWED:
                     from app.telephony.shared import build_end_call_tool
                     _tool_functions = _tool_functions + [build_end_call_tool()]
                 if await asyncio.to_thread(get_admin_config, "voice_pipeline") == "realtime":
