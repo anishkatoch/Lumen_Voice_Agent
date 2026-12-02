@@ -163,6 +163,17 @@ def mock_pipeline(mocker):
 
     mocker.patch("app.voice.llm_service.generate_response_stream", side_effect=fake_generate_response_stream)
 
+    # Every call now has at least the built-in end_call tool (see
+    # app.telephony.shared.build_end_call_tool), so _tool_functions is never
+    # empty and run_pipeline always takes the tool-aware detect_tool_call_stream
+    # path, never the plain generate_response_stream one above - mocked here
+    # too so a test that doesn't care about tool-calling still gets a plain
+    # spoken reply with no tool call, same as before this tool existed.
+    async def fake_detect_tool_call_stream(conv_messages, system, tools):
+        yield ("text", "Sure, I can help with that.")
+
+    mocker.patch("app.voice.llm_service.detect_tool_call_stream", side_effect=fake_detect_tool_call_stream)
+
     async def fake_text_to_speech_twilio(text):
         yield bytes([0xFF]) * 80  # one small mu-law chunk
 
@@ -232,6 +243,99 @@ class TestPipelineFunctionSignatures:
         # Third call: the assistant's reply
         assistant_args = calls[2][0]
         assert assistant_args[2] == "assistant"
+
+
+class TestGreetingBehavior:
+    """
+    The "Agent speaks first" / "Caller speaks first" setting (first_message_enabled,
+    toggled in the console's "First words" section) must actually control
+    whether a greeting is spoken on a real phone call. Found live: an agent
+    with first_message_enabled=True but a blank opening message text spoke
+    nothing at all - functionally identical to "Caller speaks first" despite
+    the toggle saying "Agent speaks first" - because the greeting line had no
+    fallback for an empty first_message, unlike the web-widget path in
+    app/routers/websockets.py which already falls back to a generic line.
+    """
+
+    def test_blank_opening_message_still_speaks_a_default_greeting(self, mocker, mock_pipeline):
+        """first_message_enabled=True with first_message="" (exactly the state
+        found live on the "Lumen" agent) must still speak something, not stay
+        silent - the fallback should name the agent, same as the web path's
+        f"Hey! I'm {name}. How can I help you today?"."""
+        mocker.patch("app.agents.agent_repo.get_agent", return_value=_agent(
+            name="Lumen", first_message_enabled=True, first_message="",
+        ))
+        transcriber = _FakeStreamingTranscriber(transcript="what are your hours")
+        mocker.patch("app.voice.deepgram_service.get_streaming_transcriber", return_value=transcriber)
+
+        call_count = {"n": 0}
+
+        async def fake_detect_speech(audio_bytes, sensitivity=0.5):
+            call_count["n"] += 1
+            return call_count["n"] <= 5
+
+        mocker.patch("app.voice.vad_service.detect_speech", side_effect=fake_detect_speech)
+
+        from app.main import app
+        client = TestClient(app)
+        with client.websocket_connect("/twilio/stream") as ws:
+            ws.send_text(json.dumps({
+                "event": "start",
+                "start": {"streamSid": STREAM_SID, "customParameters": {"to": TEST_PHONE}},
+            }))
+            for _ in range(40):
+                ws.send_text(_mulaw_media_event())
+            _wait_until(lambda: len(mock_pipeline["save_message_calls"]) >= 3)
+            ws.send_text(json.dumps({"event": "stop", "streamSid": STREAM_SID}))
+
+        calls = mock_pipeline["save_message_calls"]
+        assert len(calls) == 3, f"expected greeting+user+assistant save_message calls, got {calls}"
+        greeting_args = calls[0][0]
+        assert greeting_args[2] == "assistant"
+        assert greeting_args[3] == "Hey! I'm Lumen. How can I help you today?", (
+            f"expected the blank-first_message fallback greeting, got {greeting_args[3]!r} "
+            f"(empty/no greeting here is the exact bug found live)"
+        )
+
+    def test_caller_speaks_first_means_no_greeting_at_all(self, mocker, mock_pipeline):
+        """first_message_enabled=False ("Caller speaks first") must never
+        speak a greeting, regardless of what first_message contains."""
+        mocker.patch("app.agents.agent_repo.get_agent", return_value=_agent(
+            first_message_enabled=False, first_message="Hi there, how can I help?",
+        ))
+        transcriber = _FakeStreamingTranscriber(transcript="what are your hours")
+        mocker.patch("app.voice.deepgram_service.get_streaming_transcriber", return_value=transcriber)
+
+        call_count = {"n": 0}
+
+        async def fake_detect_speech(audio_bytes, sensitivity=0.5):
+            call_count["n"] += 1
+            return call_count["n"] <= 5
+
+        mocker.patch("app.voice.vad_service.detect_speech", side_effect=fake_detect_speech)
+
+        from app.main import app
+        client = TestClient(app)
+        with client.websocket_connect("/twilio/stream") as ws:
+            ws.send_text(json.dumps({
+                "event": "start",
+                "start": {"streamSid": STREAM_SID, "customParameters": {"to": TEST_PHONE}},
+            }))
+            for _ in range(40):
+                ws.send_text(_mulaw_media_event())
+            # Only user+assistant turns can ever land here - wait on the
+            # assistant reply (call #2) rather than a 3rd call that, if the
+            # bug were present, would never arrive and the test would just
+            # time out instead of failing with a clear assertion.
+            _wait_until(lambda: len(mock_pipeline["save_message_calls"]) >= 2)
+            ws.send_text(json.dumps({"event": "stop", "streamSid": STREAM_SID}))
+
+        calls = mock_pipeline["save_message_calls"]
+        assert len(calls) == 2, (
+            f"expected exactly user+assistant (no greeting) with Caller-speaks-first, got {calls}"
+        )
+        user_args = calls[0][0]
+        assert user_args[2] == "user", "the FIRST saved turn must be the caller's, not a greeting"
 
 
 class TestTurnHeuristicToggle:
@@ -736,21 +840,22 @@ class TestBargeInStopsGenerationAndSpeech:
 
         generation_state = {"cancelled": False, "yielded": []}
 
-        async def slow_multi_sentence_stream(
-            user_message, session_history, rag_context, long_term_memory,
-            system_prompt_override=None, kb_instructions=None,
-        ):
+        async def slow_multi_sentence_stream(conv_messages, system, tools):
             sentences = ["Sentence one.", "Sentence two.", "Sentence three.", "Sentence four."]
             try:
                 for s in sentences:
                     generation_state["yielded"].append(s)
-                    yield s
+                    yield ("text", s)
                     await asyncio.sleep(0.4)
             except asyncio.CancelledError:
                 generation_state["cancelled"] = True
                 raise
 
-        mocker.patch("app.voice.llm_service.generate_response_stream", side_effect=slow_multi_sentence_stream)
+        # The agent's own tools are empty, but every call also has the
+        # built-in end_call tool now (see app.telephony.shared.build_end_call_tool),
+        # so run_pipeline always takes the tool-aware detect_tool_call_stream
+        # path rather than the plain generate_response_stream one.
+        mocker.patch("app.voice.llm_service.detect_tool_call_stream", side_effect=slow_multi_sentence_stream)
 
         tts_calls = []
 
@@ -823,19 +928,19 @@ class TestCallEndCancelsInFlightResponse:
 
         generation_state = {"cancelled": False}
 
-        async def slow_multi_sentence_stream(
-            user_message, session_history, rag_context, long_term_memory,
-            system_prompt_override=None, kb_instructions=None,
-        ):
+        async def slow_multi_sentence_stream(conv_messages, system, tools):
             try:
                 for s in ["Sentence one.", "Sentence two.", "Sentence three."]:
-                    yield s
+                    yield ("text", s)
                     await asyncio.sleep(0.4)
             except asyncio.CancelledError:
                 generation_state["cancelled"] = True
                 raise
 
-        mocker.patch("app.voice.llm_service.generate_response_stream", side_effect=slow_multi_sentence_stream)
+        # Every call also has the built-in end_call tool now (see
+        # app.telephony.shared.build_end_call_tool), so run_pipeline always
+        # takes the tool-aware detect_tool_call_stream path.
+        mocker.patch("app.voice.llm_service.detect_tool_call_stream", side_effect=slow_multi_sentence_stream)
 
         tts_calls = []
 
@@ -999,12 +1104,17 @@ class TestMidCallCrashMarksOutcomeFailed:
 
 
 class TestRetrievalFiller:
-    """When RAG/LLM latency exceeds RETRIEVAL_FILLER_DELAY_SECONDS (1.2s) with
-    nothing spoken yet, run_pipeline should say a filler phrase to cover the
-    gap instead of leaving the caller in silence."""
+    """Filler phrases ("let me check that for you") must only ever cover an
+    actual knowledge-base lookup - never a generic slow LLM turn, and never
+    a meeting/webhook tool call. A slow turn with no KB reference at all
+    should just stay quiet until the real reply is ready, no matter how long
+    it takes; only a slow search_knowledge_base call should get a filler."""
 
-    async def test_slow_llm_response_triggers_filler_phrase(self, mocker, mock_pipeline):
-        from app.voice.llm_service import FILLER_PHRASES
+    async def test_slow_plain_reply_with_no_kb_involved_gets_no_filler(self, mocker, mock_pipeline):
+        """Exceeding RETRIEVAL_FILLER_DELAY_SECONDS (1.2s) alone must not be
+        enough to trigger a filler - only a slow KB lookup should."""
+        from app.voice.llm_service import FILLER_PHRASES_BY_CATEGORY
+        all_fillers = [p for phrases in FILLER_PHRASES_BY_CATEGORY.values() for p in phrases]
 
         transcriber = _FakeStreamingTranscriber(transcript="tell me about my order")
         mocker.patch("app.voice.deepgram_service.get_streaming_transcriber", return_value=transcriber)
@@ -1017,14 +1127,16 @@ class TestRetrievalFiller:
 
         import asyncio
 
-        async def slow_generate_response_stream(
-            user_message, session_history, rag_context, long_term_memory,
-            system_prompt_override=None, kb_instructions=None,
-        ):
+        async def slow_detect_tool_call_stream(conv_messages, system, tools):
             await asyncio.sleep(1.5)  # longer than RETRIEVAL_FILLER_DELAY_SECONDS (1.2s)
-            yield "Here is your order status."
+            yield ("text", "Here is your order status.")
 
-        mocker.patch("app.voice.llm_service.generate_response_stream", side_effect=slow_generate_response_stream)
+        # Every call also has the built-in end_call tool now (see
+        # app.telephony.shared.build_end_call_tool), so run_pipeline always
+        # takes the tool-aware detect_tool_call_stream path - but no KB tool
+        # is offered here (get_eligible_kb_documents defaults to [] in
+        # mock_pipeline), so there is nothing for the model to search.
+        mocker.patch("app.voice.llm_service.detect_tool_call_stream", side_effect=slow_detect_tool_call_stream)
 
         from app.main import app
         client = TestClient(app)
@@ -1035,10 +1147,9 @@ class TestRetrievalFiller:
             }))
             for _ in range(40):
                 ws.send_text(_mulaw_media_event())
-            # Give the watchdog (1.2s) + the slow fake LLM (1.5s) + TTS time
-            # to finish before the `with` block tears the socket down. Polls
-            # instead of a fixed sleep - a hardcoded duration flaked on a
-            # slower/loaded CI runner.
+            # Give the slow fake LLM (1.5s) + TTS time to finish before the
+            # `with` block tears the socket down. Polls instead of a fixed
+            # sleep - a hardcoded duration flaked on a slower/loaded CI runner.
             _wait_until(lambda: len(mock_pipeline["save_message_calls"]) >= 3, timeout=8.0)
             ws.send_text(json.dumps({"event": "stop", "streamSid": STREAM_SID}))
 
@@ -1049,9 +1160,173 @@ class TestRetrievalFiller:
         # call now, and it's always the first one, well before this turn's reply.
         full_reply = assistant_calls[-1][0][3]
 
-        assert any(phrase in full_reply for phrase in FILLER_PHRASES), (
-            f"expected a filler phrase to cover the slow LLM response, got: {full_reply!r}"
+        assert not any(phrase in full_reply for phrase in all_fillers), (
+            f"a slow turn with no KB lookup involved must not speak a filler, got: {full_reply!r}"
         )
-        assert "Here is your order status." in full_reply, (
+        assert full_reply == "Here is your order status."
+
+    async def test_slow_kb_search_triggers_filler_phrase(self, mocker, mock_pipeline):
+        """A slow search_knowledge_base tool call IS exactly the case a
+        filler should cover."""
+        import asyncio
+        from unittest.mock import AsyncMock
+        from app.voice.llm_service import FILLER_PHRASES_BY_CATEGORY
+        all_fillers = [p for phrases in FILLER_PHRASES_BY_CATEGORY.values() for p in phrases]
+
+        mocker.patch(
+            "app.telephony.shared.get_eligible_kb_documents",
+            new=AsyncMock(return_value=[{"id": "doc-1", "display_name": "Doc 1"}]),
+        )
+
+        async def slow_retrieve_phone_rag_context(*args, **kwargs):
+            await asyncio.sleep(1.5)  # longer than RETRIEVAL_FILLER_DELAY_SECONDS (1.2s)
+            return "The warranty covers one year.", []
+        mocker.patch("app.telephony.shared.retrieve_phone_rag_context", side_effect=slow_retrieve_phone_rag_context)
+
+        transcriber = _FakeStreamingTranscriber(transcript="what does the warranty cover")
+        mocker.patch("app.voice.deepgram_service.get_streaming_transcriber", return_value=transcriber)
+
+        async def fake_detect_speech(audio_bytes, sensitivity=0.5):
+            fake_detect_speech.n += 1
+            return fake_detect_speech.n <= 5
+        fake_detect_speech.n = 0
+        mocker.patch("app.voice.vad_service.detect_speech", side_effect=fake_detect_speech)
+
+        llm_turns = []
+
+        async def fake_detect_tool_call_stream(conv_messages, system, tools):
+            names = [t["function"]["name"] for t in tools]
+            llm_turns.append(names)
+            if len(llm_turns) == 1:
+                assert "search_knowledge_base" in names
+                yield ("tool", ("search_knowledge_base", {"query": "warranty"}, "call-1"))
+            else:
+                yield ("text", "It's covered for one year.")
+        mocker.patch("app.voice.llm_service.detect_tool_call_stream", side_effect=fake_detect_tool_call_stream)
+
+        from app.main import app
+        client = TestClient(app)
+        with client.websocket_connect("/twilio/stream") as ws:
+            ws.send_text(json.dumps({
+                "event": "start",
+                "start": {"streamSid": STREAM_SID, "customParameters": {"to": TEST_PHONE}},
+            }))
+            for _ in range(40):
+                ws.send_text(_mulaw_media_event())
+            _wait_until(lambda: len(mock_pipeline["save_message_calls"]) >= 3, timeout=8.0)
+            ws.send_text(json.dumps({"event": "stop", "streamSid": STREAM_SID}))
+
+        calls = mock_pipeline["save_message_calls"]
+        assistant_calls = [c for c in calls if c[0][2] == "assistant"]
+        assert assistant_calls, f"expected an assistant save_message call, got {calls}"
+        full_reply = assistant_calls[-1][0][3]
+
+        assert any(phrase in full_reply for phrase in all_fillers), (
+            f"expected a filler phrase to cover the slow KB lookup, got: {full_reply!r}"
+        )
+        assert "It's covered for one year." in full_reply, (
             f"expected the real reply to still be spoken after the filler, got: {full_reply!r}"
         )
+
+
+class TestFastReply:
+    """A bare goodbye/thanks/greeting should get an instant reply with no
+    RAG/LLM round trip at all (app.voice.fast_reply_service), while anything
+    else - even something short - must still go through the real pipeline
+    unchanged. 'bye' should also schedule the same hangup the end_call tool
+    would, without waiting for the LLM to decide to call it."""
+
+    def _drive(self, mocker, mock_pipeline, transcript, llm_should_be_called):
+        transcriber = _FakeStreamingTranscriber(transcript=transcript)
+        mocker.patch("app.voice.deepgram_service.get_streaming_transcriber", return_value=transcriber)
+
+        call_count = {"n": 0}
+
+        async def fake_detect_speech(audio_bytes, sensitivity=0.5):
+            call_count["n"] += 1
+            return call_count["n"] <= 5
+        mocker.patch("app.voice.vad_service.detect_speech", side_effect=fake_detect_speech)
+
+        llm_calls = {"n": 0}
+
+        async def fake_detect_tool_call_stream(conv_messages, system, tools):
+            llm_calls["n"] += 1
+            yield ("text", "This went through the real pipeline.")
+        mocker.patch("app.voice.llm_service.detect_tool_call_stream", side_effect=fake_detect_tool_call_stream)
+
+        from app.main import app
+        client = TestClient(app)
+        with client.websocket_connect("/twilio/stream") as ws:
+            ws.send_text(json.dumps({
+                "event": "start",
+                "start": {"streamSid": STREAM_SID, "customParameters": {"to": TEST_PHONE}},
+            }))
+            for _ in range(40):
+                ws.send_text(_mulaw_media_event())
+            _wait_until(lambda: len(mock_pipeline["save_message_calls"]) >= 3)
+            ws.send_text(json.dumps({"event": "stop", "streamSid": STREAM_SID}))
+
+        assert (llm_calls["n"] > 0) == llm_should_be_called, (
+            f"transcript={transcript!r}: expected detect_tool_call_stream called={llm_should_be_called}, "
+            f"got {llm_calls['n']} calls"
+        )
+        return mock_pipeline["save_message_calls"]
+
+    def test_bare_goodbye_gets_instant_reply_with_no_llm_call(self, mocker, mock_pipeline):
+        calls = self._drive(mocker, mock_pipeline, "bye", llm_should_be_called=False)
+        assistant_calls = [c for c in calls if c[0][2] == "assistant"]
+        user_calls = [c for c in calls if c[0][2] == "user"]
+        # Greeting is also "assistant" and lands first - the fast reply is
+        # the LAST assistant save, and the ONLY user save is the "bye" itself
+        # (order: greeting, user "bye", fast reply - never out of order).
+        assert user_calls and user_calls[-1][0][3] == "bye"
+        assert "This went through the real pipeline." not in assistant_calls[-1][0][3]
+        assert assistant_calls[-1][0][3] != calls[0][0][3], "fast reply must not just repeat the greeting"
+
+    def test_bare_thanks_gets_instant_reply_with_no_llm_call(self, mocker, mock_pipeline):
+        calls = self._drive(mocker, mock_pipeline, "thank you", llm_should_be_called=False)
+        assistant_calls = [c for c in calls if c[0][2] == "assistant"]
+        assert "This went through the real pipeline." not in assistant_calls[-1][0][3]
+
+    def test_real_question_is_never_fast_pathed(self, mocker, mock_pipeline):
+        calls = self._drive(mocker, mock_pipeline, "what are your hours", llm_should_be_called=True)
+        assistant_calls = [c for c in calls if c[0][2] == "assistant"]
+        assert "This went through the real pipeline." in assistant_calls[-1][0][3]
+
+    def test_a_longer_sentence_containing_bye_is_never_fast_pathed(self, mocker, mock_pipeline):
+        """classify_fast_intent must only match a WHOLE short utterance, never
+        a substring inside a longer one - "bye" appearing in a real sentence
+        must not short-circuit it."""
+        calls = self._drive(
+            mocker, mock_pipeline,
+            "before I say bye can you also check my order status",
+            llm_should_be_called=True,
+        )
+        assistant_calls = [c for c in calls if c[0][2] == "assistant"]
+        assert "This went through the real pipeline." in assistant_calls[-1][0][3]
+
+    def test_admin_kill_switch_disables_fast_reply(self, mocker, mock_pipeline):
+        """fast_reply_enabled=false must fall back to the normal pipeline
+        even for an exact 'bye'."""
+        def fake_admin_get(key):
+            if key == "fast_reply_enabled":
+                return "false"
+            return "true"
+        mocker.patch("app.admin.admin_config_service.get", side_effect=fake_admin_get)
+        calls = self._drive(mocker, mock_pipeline, "bye", llm_should_be_called=True)
+        assistant_calls = [c for c in calls if c[0][2] == "assistant"]
+        assert "This went through the real pipeline." in assistant_calls[-1][0][3]
+
+    def test_goodbye_schedules_a_hangup_like_the_end_call_tool_does(self, mocker, mock_pipeline):
+        """A fast-pathed 'bye' must still schedule a hangup via
+        schedule_end_call, the same mechanism the LLM-driven end_call tool
+        uses - just without waiting for the LLM to decide to call it."""
+        scheduled = []
+
+        def fake_schedule_end_call(set_requested):
+            scheduled.append(set_requested)
+            return mocker.MagicMock(done=lambda: True)
+        mocker.patch("app.telephony.shared.schedule_end_call", side_effect=fake_schedule_end_call)
+
+        self._drive(mocker, mock_pipeline, "bye", llm_should_be_called=False)
+        assert scheduled, "expected a fast-pathed 'bye' to call schedule_end_call, same as the end_call tool"

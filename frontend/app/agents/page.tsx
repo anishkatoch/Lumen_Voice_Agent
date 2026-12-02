@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { API, Agent, AgentFunction, FunctionParameter, PhoneNumber, TwilioAccount, PlivoPhoneNumber, PlivoAccount, HRCandidate, HRInterview } from "@/lib/api";
+import { API, Agent, AgentFunction, FunctionParameter, PhoneNumber, TwilioAccount, PlivoPhoneNumber, PlivoAccount, HRCandidate, HRInterview, Feedback } from "@/lib/api";
 import { getUser, clearTokens } from "@/lib/auth";
 import { useVoiceAgent } from "@/hooks/useVoiceAgent";
 import { suggestKbInstructions } from "./suggestKbInstructions";
@@ -100,6 +100,7 @@ function IconSprite() {
         <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="19" cy="12" r="1.7" /></symbol>
         <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L18.4 9.6a2.1 2.1 0 0 0-3-3L5 17v3Z" /><path d="M13.8 6.8l3.4 3.4" /></symbol>
         <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="16" rx="2.2" /><path d="M8 3v4M16 3v4M3.5 10h17" /></symbol>
+        <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 3v18" /><path d="M5 4h12l-2.5 4L17 12H5" /></symbol>
       </defs>
     </svg>
   );
@@ -183,7 +184,7 @@ function useConsoleMode() {
    Navigation shell: Rail (desktop), TabBar (mobile), Topbar, Account modal
 --------------------------------------------------------------------------- */
 
-type View = "agents" | "knowledge-base" | "sessions" | "phone-numbers" | "integrations";
+type View = "agents" | "knowledge-base" | "sessions" | "phone-numbers" | "integrations" | "feedback";
 
 const NAV_ITEMS: { id: View; label: string; shortLabel: string; icon: string }[] = [
   { id: "agents", label: "Agents", shortLabel: "Agents", icon: "grid" },
@@ -191,6 +192,7 @@ const NAV_ITEMS: { id: View; label: string; shortLabel: string; icon: string }[]
   { id: "sessions", label: "Call Analytics", shortLabel: "Calls", icon: "activity" },
   { id: "phone-numbers", label: "Phone Numbers", shortLabel: "Numbers", icon: "phone" },
   { id: "integrations", label: "Integrations", shortLabel: "Connect", icon: "zap" },
+  { id: "feedback", label: "Report an Issue", shortLabel: "Feedback", icon: "flag" },
 ];
 
 function Rail({ view, onView, agentCount, userEmail, userName, onOpenAccount }: {
@@ -274,9 +276,13 @@ function Topbar({ crumb, search, isDark, onToggleTheme, userEmail, onOpenAccount
   );
 }
 
-function AccountModal({ onClose, userName, userEmail, onSignOut }: {
-  onClose: () => void; userName: string; userEmail: string; onSignOut: () => void;
+function AccountModal({ onClose, userName, userEmail, agents, onSignOut }: {
+  onClose: () => void; userName: string; userEmail: string; agents: Agent[]; onSignOut: () => void;
 }) {
+  const [showFeedback, setShowFeedback] = useState(false);
+  if (showFeedback) {
+    return <FeedbackModal onClose={onClose} agents={agents} />;
+  }
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" style={{ width: 300 }} onClick={e => e.stopPropagation()}>
@@ -301,8 +307,80 @@ function AccountModal({ onClose, userName, userEmail, onSignOut }: {
             }}>
             <Icon name="copy" /> Copy email
           </button>
+          <button className="btn btn-outline btn-block" style={{ marginBottom: 8 }} onClick={() => setShowFeedback(true)}>
+            <Icon name="flag" /> Report an issue / Feedback
+          </button>
           <button className="btn btn-ghost btn-block" onClick={onSignOut}>
             <Icon name="logout" /> Sign out
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FeedbackModal({ onClose, agents, onSubmitted }: { onClose: () => void; agents: Agent[]; onSubmitted?: () => void }) {
+  const [type, setType] = useState<"issue" | "feedback">("issue");
+  const [agentId, setAgentId] = useState("");
+  const [message, setMessage] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState("");
+
+  const submit = async () => {
+    if (!message.trim()) {
+      setErr(type === "issue" ? "Please describe the issue" : "Please share your feedback");
+      return;
+    }
+    setLoading(true); setErr("");
+    try {
+      await API.submitFeedback({ type, message: message.trim(), agent_id: agentId || undefined });
+      pushToast(type === "issue" ? "Issue reported - thanks for letting us know" : "Thanks for your feedback!");
+      onSubmitted?.();
+      onClose();
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : "Failed to send");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" onClick={e => e.stopPropagation()}>
+        <div className="modal-head"><h3>Report an issue / Feedback</h3><button className="icon-btn" onClick={onClose}><Icon name="x" /></button></div>
+        <div className="modal-body">
+          <div className="field">
+            <label>What&apos;s this about?</label>
+            <div className="chip-row" style={{ marginBottom: 0 }}>
+              <button type="button" className="chip-btn" onClick={() => setType("issue")}
+                style={type === "issue" ? { background: "var(--accent)", borderColor: "var(--accent)", color: "var(--accent-ink)" } : undefined}>
+                Report an issue
+              </button>
+              <button type="button" className="chip-btn" onClick={() => setType("feedback")}
+                style={type === "feedback" ? { background: "var(--accent)", borderColor: "var(--accent)", color: "var(--accent-ink)" } : undefined}>
+                Share feedback
+              </button>
+            </div>
+          </div>
+          <div className="field">
+            <label>Related agent (optional)</label>
+            <select className="select" value={agentId} onChange={e => setAgentId(e.target.value)}>
+              <option value="">Not specific to one agent</option>
+              {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          </div>
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label>{type === "issue" ? "Describe the issue" : "Your feedback"}</label>
+            <textarea className="textarea" style={{ minHeight: 100 }} value={message} onChange={e => setMessage(e.target.value)}
+              placeholder={type === "issue" ? "What went wrong, and what were you doing when it happened?" : "Tell us what you think or what could be better"}
+              rows={4} onKeyDown={e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit(); }} />
+          </div>
+          {err && <div style={{ color: "var(--danger)", fontSize: 13, marginTop: 10 }}>{err}</div>}
+        </div>
+        <div className="modal-foot">
+          <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
+          <button className="btn btn-primary" onClick={submit} disabled={loading}>
+            <Icon name="flag" />{loading ? "Sending..." : "Send"}
           </button>
         </div>
       </div>
@@ -621,7 +699,10 @@ function Section({ title, children, extra, overflowVisible }: { title: string; c
 --------------------------------------------------------------------------- */
 
 function VoiceDock({ agentId, agentName, docIds }: { agentId: string; agentName: string; docIds: string[] }) {
-  const { state, connected, chat, error, connect, disconnect, startMic, stopMic, isMicActive } = useVoiceAgent();
+  const {
+    state, connected, chat, error, connect, disconnect, startMic, stopMic, isMicActive,
+    inputDevices, selectedDeviceId, setInputDevice,
+  } = useVoiceAgent();
   const orbRef = useRef<HTMLDivElement>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
@@ -714,6 +795,21 @@ function VoiceDock({ agentId, agentName, docIds }: { agentId: string; agentName:
         </div>
       )}
 
+      {inputDevices.length > 0 && (
+        <div className="field" style={{ marginTop: 14, marginBottom: 0 }}>
+          <label style={{ fontSize: 11, color: "var(--rail-ink-muted)" }}>Microphone</label>
+          <select className="select" value={selectedDeviceId} onChange={e => setInputDevice(e.target.value)}>
+            <option value="">System default</option>
+            {inputDevices.map((d, i) => (
+              <option key={d.deviceId} value={d.deviceId}>{d.label || `Microphone ${i + 1}`}</option>
+            ))}
+          </select>
+          <p style={{ fontSize: 11, color: "var(--rail-ink-muted)", marginTop: 4, lineHeight: 1.4 }}>
+            If a Bluetooth headset isn&apos;t picking up your voice, try switching it here, or select your device&apos;s built-in mic instead.
+          </p>
+        </div>
+      )}
+
       {error && <div className="dock-error">{error}</div>}
 
       {isIdle ? (
@@ -746,7 +842,7 @@ function AgentPhoneNumbersSection({ agentId }: { agentId: string }) {
     provider: "twilio" | "plivo";
   };
   const directionLabel = (d?: string) =>
-    d === "inbound" ? "Inbound only" : d === "outbound" ? "Outbound only" : "Inbound and outbound";
+    d === "inbound" ? "Inbound only" : d === "outbound" ? "Outbound only" : d === "none" ? "Not in use (free for another agent)" : "Inbound and outbound";
   const [rows, setRows] = useState<NumberRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -1208,6 +1304,10 @@ function AgentDetail({ agent, onBack, onUpdate, onDuplicate, onGoToKb, onGoToInt
   const [editingFunc, setEditingFunc] = useState<AgentFunction | null>(null);
   const [expandedFuncs, setExpandedFuncs] = useState<Set<string>>(new Set());
   const [showDelete, setShowDelete] = useState(false);
+  const [endCallEnabled, setEndCallEnabled] = useState(agent.end_call_tool_enabled ?? true);
+  const [endCallToggling, setEndCallToggling] = useState(false);
+  const [smartResponseEnabled, setSmartResponseEnabled] = useState(agent.smart_response_enabled ?? true);
+  const [smartResponseToggling, setSmartResponseToggling] = useState(false);
 
   useEffect(() => {
     setName(agent.name); setPrompt(agent.system_prompt ?? DEFAULT_SYSTEM_PROMPT);
@@ -1224,6 +1324,8 @@ function AgentDetail({ agent, onBack, onUpdate, onDuplicate, onGoToKb, onGoToInt
     setBookingStart(agent.booking_hours_start ?? "09:00");
     setBookingEnd(agent.booking_hours_end ?? "21:00");
     setMeetingInstructions(agent.meeting_instructions ?? "");
+    setEndCallEnabled(agent.end_call_tool_enabled ?? true);
+    setSmartResponseEnabled(agent.smart_response_enabled ?? true);
     API.googleCalendarStatus()
       .then(s => { setCalendarConnected(s.connected); setCalendarEmail(s.email); })
       .catch(() => setCalendarConnected(null));
@@ -1269,6 +1371,33 @@ function AgentDetail({ agent, onBack, onUpdate, onDuplicate, onGoToKb, onGoToInt
     setFuncsLoading(true);
     try { setFunctions(await API.agentFunctions(agent.id)); } catch { /* ignore */ }
     setFuncsLoading(false);
+  };
+
+  // Persists instantly (like deleting a real function does), rather than
+  // waiting on the big "Save" button, so removing/re-adding end_call reads
+  // as a direct action on its card.
+  const toggleEndCall = async (enabled: boolean) => {
+    setEndCallToggling(true);
+    try {
+      const updated = await API.updateAgent(agent.id, { end_call_tool_enabled: enabled });
+      onUpdate(updated);
+      setEndCallEnabled(enabled);
+      pushToast(enabled ? "End call tool reconnected" : "End call tool removed");
+    } catch (e: unknown) {
+      pushToast(e instanceof Error ? e.message : "Could not update end call tool", "error");
+    } finally { setEndCallToggling(false); }
+  };
+
+  const toggleSmartResponse = async (enabled: boolean) => {
+    setSmartResponseToggling(true);
+    try {
+      const updated = await API.updateAgent(agent.id, { smart_response_enabled: enabled });
+      onUpdate(updated);
+      setSmartResponseEnabled(enabled);
+      pushToast(enabled ? "Smart responses enabled" : "Smart responses disabled");
+    } catch (e: unknown) {
+      pushToast(e instanceof Error ? e.message : "Could not update smart responses", "error");
+    } finally { setSmartResponseToggling(false); }
   };
 
   const saveAgent = async () => {
@@ -1508,6 +1637,61 @@ Confident, not pushy
               <div style={{ color: "var(--ink-faint)", fontSize: 13 }}>Loading...</div>
             ) : (
               <>
+                <div style={{ marginBottom: 8 }}>
+                  <div className="card" style={{ padding: "12px 14px" }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <span style={{ fontSize: 14, fontWeight: 600, color: "var(--ink)" }}>End call</span>
+                        <span className={`pill ${endCallEnabled ? "pill-success" : "pill-neutral"}`}>
+                          {endCallEnabled ? "Connected" : "Disconnected"}
+                        </span>
+                      </div>
+                      <div style={{ display: "flex", gap: 10 }}>
+                        {endCallEnabled ? (
+                          <button className="link-btn" style={{ color: "var(--danger)" }} disabled={endCallToggling}
+                            onClick={() => toggleEndCall(false)}>Remove</button>
+                        ) : (
+                          <button className="link-btn" disabled={endCallToggling}
+                            onClick={() => toggleEndCall(true)}>Add back</button>
+                        )}
+                      </div>
+                    </div>
+                    <p style={{ fontSize: 12, color: "var(--ink-muted)", margin: "8px 0 0" }}>
+                      Built-in tool - lets this agent hang up a phone call itself once the conversation
+                      has genuinely finished. Attached automatically; remove it here if you don&apos;t
+                      want this agent ending calls on its own, or add it back any time.
+                    </p>
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: 8 }}>
+                  <div className="card" style={{ padding: "12px 14px" }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <span style={{ fontSize: 14, fontWeight: 600, color: "var(--ink)" }}>Smart responses</span>
+                        <span className={`pill ${smartResponseEnabled ? "pill-success" : "pill-neutral"}`}>
+                          {smartResponseEnabled ? "On" : "Off"}
+                        </span>
+                      </div>
+                      <div style={{ display: "flex", gap: 10 }}>
+                        {smartResponseEnabled ? (
+                          <button className="link-btn" style={{ color: "var(--danger)" }} disabled={smartResponseToggling}
+                            onClick={() => toggleSmartResponse(false)}>Turn off</button>
+                        ) : (
+                          <button className="link-btn" disabled={smartResponseToggling}
+                            onClick={() => toggleSmartResponse(true)}>Turn on</button>
+                        )}
+                      </div>
+                    </div>
+                    <p style={{ fontSize: 12, color: "var(--ink-muted)", margin: "8px 0 0" }}>
+                      Matches answer length to what was actually asked instead of dumping everything
+                      it knows, offers a relevant follow-up question when there&apos;s a natural one,
+                      and asks for clarification instead of guessing when the caller&apos;s request is
+                      ambiguous. On by default for every agent.
+                    </p>
+                  </div>
+                </div>
+
                 {functions.map(fn => (
                   <div key={fn.id} style={{ marginBottom: 8 }}>
                     {editingFunc?.id === fn.id ? (
@@ -2881,6 +3065,7 @@ function PhoneNumbersView({ agents }: { agents: Agent[] }) {
                     <option value="both">Inbound and outbound</option>
                     <option value="inbound">Inbound only</option>
                     <option value="outbound">Outbound only</option>
+                    <option value="none">None (free for another agent)</option>
                   </select>
                   <button className="btn btn-danger btn-sm" onClick={() => handleDelete(num.id)}><Icon name="trash" size={13} />Delete</button>
                 </div>
@@ -3087,6 +3272,7 @@ function PhoneNumbersView({ agents }: { agents: Agent[] }) {
                     <option value="both">Inbound and outbound</option>
                     <option value="inbound">Inbound only</option>
                     <option value="outbound">Outbound only</option>
+                    <option value="none">None (free for another agent)</option>
                   </select>
                   <button className="btn btn-danger btn-sm" onClick={() => handleDeletePlivo(num.id)}><Icon name="trash" size={13} />Delete</button>
                 </div>
@@ -3290,6 +3476,64 @@ function IntegrationsView() {
   );
 }
 
+function FeedbackView({ agents }: { agents: Agent[] }) {
+  const [items, setItems] = useState<Feedback[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [showModal, setShowModal] = useState(false);
+
+  const load = async () => {
+    setLoading(true);
+    try { setItems(await API.myFeedback()); } catch { /* ignore */ }
+    setLoading(false);
+  };
+
+  useEffect(() => { load(); }, []);
+
+  return (
+    <div className="view">
+      <div className="view-head">
+        <div>
+          <h1 className="view-title">Report an Issue</h1>
+          <p className="view-sub">Report a problem or share feedback - our team reviews every report.</p>
+        </div>
+        <button className="btn btn-primary" onClick={() => setShowModal(true)}>
+          <Icon name="flag" /> New report
+        </button>
+      </div>
+
+      {loading ? (
+        <div className="empty"><p>Loading...</p></div>
+      ) : items.length === 0 ? (
+        <div className="empty"><p>You haven&apos;t reported anything yet.</p></div>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          {items.map(item => (
+            <div key={item.id} className="card" style={{ padding: "14px 16px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6, flexWrap: "wrap" }}>
+                <span className={`pill ${item.type === "issue" ? "pill-danger" : "pill-success"}`}>
+                  {item.type === "issue" ? "Issue" : "Feedback"}
+                </span>
+                <span className={`pill ${item.status === "open" ? "pill-warning" : "pill-neutral"}`}>
+                  {item.status === "open" ? "Open" : "Resolved"}
+                </span>
+                {item.agent_name && <span className="pill pill-neutral">{item.agent_name}</span>}
+              </div>
+              <p style={{ fontSize: 13.5, color: "var(--ink)", lineHeight: 1.5, whiteSpace: "pre-wrap" }}>{item.message}</p>
+              <p style={{ fontSize: 12, color: "var(--ink-muted)", marginTop: 6 }}>
+                {new Date(item.created_at).toLocaleString()}
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {showModal && (
+        <FeedbackModal onClose={() => setShowModal(false)} agents={agents} onSubmitted={load} />
+      )}
+    </div>
+  );
+}
+
 /* ---------------------------------------------------------------------------
    Main page
 --------------------------------------------------------------------------- */
@@ -3357,7 +3601,7 @@ export default function AgentsPage() {
 
   const crumbMap: Record<View, string> = {
     agents: "Agents", "knowledge-base": "Knowledge Base", sessions: "Call Analytics", "phone-numbers": "Phone Numbers",
-    integrations: "Integrations",
+    integrations: "Integrations", feedback: "Report an Issue",
   };
 
   const goTo = (v: View) => { setView(v); setSelectedAgent(null); setQuery(""); };
@@ -3393,6 +3637,7 @@ export default function AgentsPage() {
           {view === "sessions" && <SessionsView agents={agents} />}
           {view === "phone-numbers" && <PhoneNumbersView agents={agents} />}
           {view === "integrations" && <IntegrationsView />}
+          {view === "feedback" && <FeedbackView agents={agents} />}
         </div>
       </div>
 
@@ -3405,7 +3650,7 @@ export default function AgentsPage() {
         />
       )}
       {showAccount && (
-        <AccountModal onClose={() => setShowAccount(false)} userName={userName} userEmail={userEmail} onSignOut={handleSignOut} />
+        <AccountModal onClose={() => setShowAccount(false)} userName={userName} userEmail={userEmail} agents={agents} onSignOut={handleSignOut} />
       )}
       <ToastHost />
     </div>

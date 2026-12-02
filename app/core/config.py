@@ -70,6 +70,10 @@ AZURE_SPEECH_KEY    = os.environ.get("AZURE_SPEECH_KEY", "")
 AZURE_SPEECH_REGION = os.environ.get("AZURE_SPEECH_REGION", "")
 AZURE_SPEECH_VOICE  = os.environ.get("AZURE_SPEECH_VOICE", "en-US-AndrewNeural")
 
+# Inventiv Frontier (Breaking Silence STT / Game of Tones TTS) - optional
+# alternate stt_provider/tts_provider pair, selectable from the admin console.
+FRONTIER_API_KEY = os.environ.get("FRONTIER_API_KEY", "")
+
 DEEPGRAM_API_KEY        = os.environ["DEEPGRAM_API_KEY"]
 if not DEEPGRAM_API_KEY:
     raise RuntimeError("DEEPGRAM_API_KEY is set but empty - provide a valid Deepgram API key")
@@ -131,9 +135,6 @@ SENTIMENT_MAX_CHARS     = int(cfg("sentiment", "max_text_chars",    default=2000
 
 RAG_TOP_K               = int(cfg("rag", "top_k", default=3))
 RAG_EMBEDDING_MODEL     = cfg("rag", "embedding_model", default="text-embedding-3-small")
-
-SESSION_MAX_PER_USER    = int(cfg("sessions", "max_per_user",  default=5))
-SESSION_EXPIRY_DAYS     = int(cfg("sessions", "expiry_days",   default=5))
 
 # Flat per-minute estimate used to compute Call Analytics' cost_usd - not a
 # real billed amount from Twilio/OpenAI/ElevenLabs, just a configurable rate.

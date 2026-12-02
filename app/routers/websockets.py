@@ -13,15 +13,15 @@ from app.core.config import (
 
 router = APIRouter(tags=["voice:websocket"])
 
-# Speak a filler if RAG/KB lookup + LLM round-trip hasn't produced anything by
-# then. Matches telephony_twilio.py / telephony_plivo.py.
+# Speak a filler if an actual knowledge-base lookup hasn't produced anything
+# by then. Matches telephony_twilio.py / telephony_plivo.py.
 RETRIEVAL_FILLER_DELAY_SECONDS = 1.2
 
 
 @router.websocket("/ws/{token}")
 async def websocket_endpoint(websocket: WebSocket, token: str):
     from app.core.websocket_manager import manager, UserSession, AgentState
-    from app.conversations.conversation_repo import create_conversation, enforce_session_cap, cleanup_expired_sessions, set_call_status, set_call_duration_and_cost
+    from app.conversations.conversation_repo import create_conversation, set_call_status, set_call_duration_and_cost
     from app.conversations.message_repo import save_message, get_session_messages
     from app.voice.deepgram_service import StreamingTranscriber, get_streaming_transcriber, transcribe_audio_smart
     from app.conversations.memory_repo import get_user_memory, upsert_user_memory
@@ -44,13 +44,6 @@ async def websocket_endpoint(websocket: WebSocket, token: str):
         return
 
     await websocket.accept()
-
-    # Session housekeeping - skip for guest users
-    is_guest = payload.get("user_metadata", {}).get("is_guest", False)
-    if not is_guest:
-        from app.core.config import SESSION_MAX_PER_USER, SESSION_EXPIRY_DAYS
-        await asyncio.to_thread(cleanup_expired_sessions, user_id, SESSION_EXPIRY_DAYS)
-        await asyncio.to_thread(enforce_session_cap, user_id, SESSION_MAX_PER_USER)
 
     conversation = await asyncio.to_thread(create_conversation, user_id)
     conversation_id = conversation["id"]
@@ -198,6 +191,16 @@ async def websocket_endpoint(websocket: WebSocket, token: str):
 
             if session.state == AgentState.SPEAKING:
                 await manager.send_json(websocket, {"type": "audio_end"})
+                # Back to LISTENING on the normal success path - without this
+                # the session state stays SPEAKING forever (nothing else ever
+                # resets it here), so every later text_input is silently
+                # dropped (it requires state == LISTENING) and real mic audio
+                # is never processed into a new turn either. Only the
+                # exception handler below used to do this, so the very first
+                # successful reply of a session already broke every turn
+                # after it (found live 2026-11-27).
+                session.state = AgentState.LISTENING
+                await manager.send_json(websocket, {"type": "state", "state": "LISTENING"})
             else:
                 await manager.send_json(websocket, {"type": "stop_audio"})
 
@@ -425,8 +428,11 @@ async def _run_realtime_agent_session(
     # prompt block without re-querying the integration.
     from app.integrations.meeting_tools import build_meeting_system_context
     _has_meeting_tools = any(f.get("kind") == "internal_book_meeting" for f in tool_functions)
+    from app.telephony.shared import SMART_RESPONSE_INSTRUCTIONS
     instructions = (
-        (f"Your name is {name}. If asked your name, say {name}.\n\n" if name else "")
+        "Always respond in English unless the caller explicitly asks you to switch languages.\n\n"
+        + (SMART_RESPONSE_INSTRUCTIONS if agent.get("smart_response_enabled", True) else "")
+        + (f"Your name is {name}. If asked your name, say {name}.\n\n" if name else "")
         + (agent.get("system_prompt") or "")
         + (f"\n\n--- HR INSTRUCTIONS ---\n{hr}" if hr else "")
         + (f"\n\n--- KNOWLEDGE BASE INSTRUCTIONS ---\n{kb}" if kb else "")
@@ -584,7 +590,7 @@ async def _run_realtime_agent_session(
 async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: str, docs: str = ""):
     """Voice session tied to a specific agent - uses agent system prompt + RAG over agent docs."""
     from app.core.websocket_manager import manager, UserSession, AgentState
-    from app.conversations.conversation_repo import create_conversation, enforce_session_cap, cleanup_expired_sessions, set_call_status, set_call_duration_and_cost
+    from app.conversations.conversation_repo import create_conversation, set_call_status, set_call_duration_and_cost
     from app.conversations.message_repo import save_message, get_session_messages
     from app.voice.deepgram_service import StreamingTranscriber, get_streaming_transcriber, transcribe_audio_smart
     from app.conversations.memory_repo import get_user_memory, upsert_user_memory
@@ -653,8 +659,10 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
     # would be found).
     _kb = (agent.get("kb_instructions") or "").strip() if _kb_documents else ""
     _name = (agent.get("name") or "").strip()
+    from app.telephony.shared import SMART_RESPONSE_INSTRUCTIONS
     agent_system_prompt = (
-        (f"Your name is {_name}. If asked your name, say {_name}.\n\n" if _name else "")
+        (SMART_RESPONSE_INSTRUCTIONS if agent.get("smart_response_enabled", True) else "")
+        + (f"Your name is {_name}. If asked your name, say {_name}.\n\n" if _name else "")
         + (agent.get("system_prompt") or "")
         + (f"\n\n--- HR INSTRUCTIONS ---\n{_hr}" if _hr else "")
         + (f"\n\n--- KNOWLEDGE BASE INSTRUCTIONS ---\n{_kb}" if _kb else "")
@@ -665,6 +673,7 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
     from app.admin.admin_config_service import get as get_admin_config
     _realtime_active = await asyncio.to_thread(get_admin_config, "voice_pipeline") == "realtime"
     FILLER_PHRASES_ENABLED = (await asyncio.to_thread(get_admin_config, "filler_phrases_enabled")) != "false"
+    FAST_REPLY_ENABLED = (await asyncio.to_thread(get_admin_config, "fast_reply_enabled")) != "false"
 
     async def _execute_webhook(fn: dict, args: dict) -> str:
         """Call the configured webhook and return its response as a JSON string.
@@ -726,13 +735,6 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
 
     await websocket.accept()
 
-    # Session housekeeping
-    is_guest = payload.get("user_metadata", {}).get("is_guest", False)
-    if not is_guest:
-        from app.core.config import SESSION_MAX_PER_USER, SESSION_EXPIRY_DAYS
-        await asyncio.to_thread(cleanup_expired_sessions, user_id, SESSION_EXPIRY_DAYS)
-        await asyncio.to_thread(enforce_session_cap, user_id, SESSION_MAX_PER_USER)
-
     # Create conversation linked to this agent
     from app.core.database import get_supabase
     db_sync = get_supabase()
@@ -767,6 +769,9 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
     # Last filler phrase actually spoken, so the next one can avoid repeating
     # it back-to-back - see pick_filler_phrase in app/voice/llm_service.py.
     _last_filler: str | None = None
+    # Same anti-repeat purpose, for the fast no-LLM goodbye/thanks/greeting
+    # replies - see pick_fast_reply in app/voice/fast_reply_service.py.
+    _last_fast_reply: str | None = None
 
     await manager.send_json(websocket, {
         "type": "ready",
@@ -853,13 +858,11 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
 
             async def _cover_retrieval_delay():
                 nonlocal _last_filler
-                # RAG/KB lookups and LLM round-trips can occasionally run long
-                # before anything is said. If nothing real has been spoken
-                # within this window, say a filler phrase so the user doesn't
-                # hear dead air, mirroring the phone-call pipelines
-                # (telephony_twilio.py / telephony_plivo.py). On anything
-                # fast this never fires, so it no longer speaks on every
-                # turn the way the old unconditional pre-tool-call filler did.
+                # Only ever started around an actual knowledge-base lookup
+                # (see _dispatch_tool's internal_kb_search branch below) - a
+                # filler like "let me check that for you" only makes sense
+                # while the agent is genuinely consulting the KB, not while
+                # it's just thinking or running an unrelated tool.
                 await asyncio.sleep(RETRIEVAL_FILLER_DELAY_SECONDS)
                 category = classify_filler_category(transcript)
                 filler = pick_filler_phrase(agent, category, last_used=_last_filler)
@@ -871,8 +874,31 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                 if _retrieval_filler_task and not _retrieval_filler_task.done():
                     _retrieval_filler_task.cancel()
 
-            if FILLER_PHRASES_ENABLED:
-                _retrieval_filler_task = asyncio.create_task(_cover_retrieval_delay())
+            if FAST_REPLY_ENABLED:
+                nonlocal _last_fast_reply
+                from app.voice.fast_reply_service import classify_fast_intent, pick_fast_reply
+                fast_category = classify_fast_intent(transcript)
+                if fast_category:
+                    # Unambiguous turn (bare goodbye/thanks/greeting) - skip
+                    # the RAG+LLM round trip entirely and answer instantly.
+                    reply_text = pick_fast_reply(fast_category, last_used=_last_fast_reply)
+                    _last_fast_reply = reply_text
+                    print(f"[Agent Pipeline] Fast reply ({fast_category}): {reply_text!r}")
+                    _save_fast_user_task = asyncio.create_task(
+                        asyncio.to_thread(save_message, conversation_id, user_id, "user", transcript)
+                    )
+                    await _speak_filler_audio(reply_text)
+                    await manager.send_json(websocket, {"type": "reply", "text": reply_text})
+                    # Wait for the user save before the assistant save so the
+                    # two can never land out of order.
+                    try:
+                        await _save_fast_user_task
+                    except Exception:
+                        pass
+                    await asyncio.to_thread(save_message, conversation_id, user_id, "assistant", reply_text)
+                    session.state = AgentState.LISTENING
+                    await manager.send_json(websocket, {"type": "state", "state": "LISTENING"})
+                    return
 
             t1 = time.time()
             # No eager agent-KB fetch here - when the agent has eligible KB
@@ -970,10 +996,18 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                         from app.voice.llm_service import tool_steps_to_messages
 
                         async def _dispatch_tool(fn: dict | None, args: dict) -> str:
-                            # The retrieval filler (already running) covers a
-                            # slow webhook/calendar call; nothing extra to speak.
+                            nonlocal _retrieval_filler_task
                             if fn and fn.get("kind") == "internal_kb_search":
-                                result = await _execute_kb_search(args, transcript)
+                                # Only here does a filler ("let me check that
+                                # for you") make sense - started right around
+                                # the actual KB lookup, not for meeting/webhook
+                                # calls or while the LLM is just thinking.
+                                if FILLER_PHRASES_ENABLED:
+                                    _retrieval_filler_task = asyncio.create_task(_cover_retrieval_delay())
+                                try:
+                                    result = await _execute_kb_search(args, transcript)
+                                finally:
+                                    _cancel_retrieval_filler()
                                 print(f"[Agent Pipeline] KB search result: {result[:120]}")
                                 return result
                             if fn and fn.get("kind") in MEETING_KINDS:
@@ -1034,6 +1068,16 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
 
             if session.state == AgentState.SPEAKING:
                 await manager.send_json(websocket, {"type": "audio_end"})
+                # Back to LISTENING on the normal success path - without this
+                # the session state stays SPEAKING forever (nothing else ever
+                # resets it here), so every later text_input is silently
+                # dropped (it requires state == LISTENING) and real mic audio
+                # is never processed into a new turn either. Only the
+                # exception handler below used to do this, so the very first
+                # successful reply of a session already broke every turn
+                # after it (found live 2026-11-27).
+                session.state = AgentState.LISTENING
+                await manager.send_json(websocket, {"type": "state", "state": "LISTENING"})
             else:
                 await manager.send_json(websocket, {"type": "stop_audio"})
 

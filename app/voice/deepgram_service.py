@@ -158,6 +158,10 @@ def get_streaming_transcriber():
         print("[STT] admin config stt_provider=openai_whisper - using OpenAI STT, not Deepgram")
         from app.voice.openai_whisper_service import StreamingWhisperTranscriber
         return StreamingWhisperTranscriber()
+    if get_config("stt_provider") == "frontier_breaking_silence":
+        print("[STT] admin config stt_provider=frontier_breaking_silence - using Inventiv Frontier, not Deepgram")
+        from app.voice.frontier_breaking_silence_service import FrontierStreamingTranscriber
+        return FrontierStreamingTranscriber()
     return StreamingTranscriber()
 
 
@@ -171,6 +175,9 @@ async def transcribe_audio_smart(audio_bytes: bytes) -> str | None:
     if get_config("stt_provider") == "openai_whisper":
         from app.voice.openai_whisper_service import transcribe_wav_whisper
         return await transcribe_wav_whisper(audio_bytes)
+    if get_config("stt_provider") == "frontier_breaking_silence":
+        from app.voice.frontier_breaking_silence_service import transcribe_wav_frontier
+        return await transcribe_wav_frontier(audio_bytes)
     transcript = await transcribe_audio(audio_bytes)
     if not transcript:
         print("[Deepgram] Prerecorded transcription failed/empty - falling back to OpenAI Whisper")

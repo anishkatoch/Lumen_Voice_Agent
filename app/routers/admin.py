@@ -72,7 +72,7 @@ async def update_admin_config(request: Request, current_user: dict = Depends(get
         "azure_openai_deployment", "azure_openai_embedding_deployment", "azure_openai_transcribe_deployment",
         "stt_model", "tts_elevenlabs_model_id", "azure_speech_voice", "realtime_model",
         "call_retry_interval_minutes", "call_retry_max_attempts",
-        "turn_heuristic_enabled", "filler_phrases_enabled",
+        "turn_heuristic_enabled", "filler_phrases_enabled", "end_call_tool_enabled", "fast_reply_enabled",
     }
     updates = {k: str(v) for k, v in body.items() if k in ALLOWED}
     if not updates:
@@ -105,7 +105,7 @@ async def admin_system_status(current_user: dict = Depends(get_current_user)):
     from app.admin.admin_config_service import get_all
     from app.core.config import (
         AZURE_OPENAI_API_KEY, AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_DEPLOYMENT,
-        OPENAI_API_KEY, DEEPGRAM_API_KEY, ELEVENLABS_API_KEY,
+        OPENAI_API_KEY, DEEPGRAM_API_KEY, ELEVENLABS_API_KEY, FRONTIER_API_KEY,
     )
 
     cfg = get_all()
@@ -128,6 +128,7 @@ async def admin_system_status(current_user: dict = Depends(get_current_user)):
             "anthropic":    {"configured": bool(os.environ.get("ANTHROPIC_API_KEY") or cfg.get("llm_api_key"))},
             "deepgram":     {"configured": bool(DEEPGRAM_API_KEY)},
             "elevenlabs":   {"configured": bool(ELEVENLABS_API_KEY)},
+            "frontier":     {"configured": bool(FRONTIER_API_KEY)},
         },
         "active_pipeline": {
             "voice_pipeline": cfg.get("voice_pipeline", "cascade"),
@@ -236,6 +237,30 @@ async def admin_get_account_conversation_qa(user_id: str, conversation_id: str, 
         raise HTTPException(status_code=404, detail="Conversation not found")
     from app.routers.conversations import build_qa_payload
     return await build_qa_payload(convo.data[0].get("call_sid"))
+
+@router.get("/api/admin/feedback")
+async def admin_list_feedback(current_user: dict = Depends(get_current_user)):
+    _require_admin(current_user)
+    from app.feedback.feedback_repo import get_all_feedback
+    return await asyncio.to_thread(get_all_feedback)
+
+@router.post("/api/admin/feedback/{feedback_id}/resolve")
+async def admin_resolve_feedback(feedback_id: str, current_user: dict = Depends(get_current_user)):
+    _require_admin(current_user)
+    from app.feedback.feedback_repo import resolve_feedback
+    try:
+        return await asyncio.to_thread(resolve_feedback, feedback_id, current_user["sub"])
+    except RuntimeError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+@router.post("/api/admin/feedback/{feedback_id}/reopen")
+async def admin_reopen_feedback(feedback_id: str, current_user: dict = Depends(get_current_user)):
+    _require_admin(current_user)
+    from app.feedback.feedback_repo import reopen_feedback
+    try:
+        return await asyncio.to_thread(reopen_feedback, feedback_id)
+    except RuntimeError as e:
+        raise HTTPException(status_code=404, detail=str(e))
 
 @router.post("/api/admin/test-llm")
 async def admin_test_llm(current_user: dict = Depends(get_current_user)):

@@ -24,6 +24,23 @@ from app.core.config import (
 router = APIRouter(tags=["telephony:twilio"])
 
 
+def _pop_direction_warning(row: dict) -> dict:
+    """create_phone_number/update_phone_number attach '_direction_conflicts'
+    (the other active rows they just had to demote to 'none') when a number
+    would otherwise have ended up inbound - or outbound - for two agents at
+    once. Surface that as a plain 'warning' string on the response instead
+    of a silent DB-only side effect, then strip the internal field."""
+    conflicts = row.pop("_direction_conflicts", None)
+    if conflicts:
+        ids = ", ".join(c["id"] for c in conflicts)
+        row["warning"] = (
+            f"This number was already active for that same direction on another assignment "
+            f"(number id(s): {ids}). That other assignment has been set to direction='none' "
+            f"so only one agent answers or dials out as this number."
+        )
+    return row
+
+
 class PhoneNumberCreate(BaseModel):
     phone_number: str
     friendly_name: Optional[str] = None
@@ -33,7 +50,7 @@ class PhoneNumberUpdate(BaseModel):
     friendly_name: Optional[str] = None
     is_active: Optional[bool] = None
     twilio_account_id: Optional[str] = None
-    direction: Optional[str] = None  # inbound | outbound | both
+    direction: Optional[str] = None  # inbound | outbound | both | none
 
 class PhoneNumberAttach(BaseModel):
     agent_id: str
@@ -88,7 +105,7 @@ async def add_phone_number(
             asyncio.create_task(configure_number_webhook(
                 current_user["sub"], number["id"], sid, token, base
             ))
-        return number
+        return _pop_direction_warning(number)
     except RuntimeError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -102,15 +119,16 @@ async def update_phone_number_route(
     # NULL so it clears any specific account assignment in the DB.
     if fields.get("twilio_account_id") == "":
         fields["twilio_account_id"] = None
-    if "direction" in fields and fields["direction"] not in ("inbound", "outbound", "both"):
-        raise HTTPException(status_code=400, detail="direction must be inbound, outbound, or both")
+    if "direction" in fields and fields["direction"] not in ("inbound", "outbound", "both", "none"):
+        raise HTTPException(status_code=400, detail="direction must be inbound, outbound, both, or none")
     try:
-        return await asyncio.to_thread(
+        updated = await asyncio.to_thread(
             update_phone_number,
             number_id,
             current_user["sub"],
             **fields,
         )
+        return _pop_direction_warning(updated)
     except RuntimeError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
@@ -479,9 +497,14 @@ async def twilio_stream_endpoint(websocket: WebSocket):
     _speech_gen = 0
     _call_ended = False     # tracks whether we've already marked the interview done
     _call_failure_reason: str | None = None  # set on genuine errors, surfaced in Call Analytics
+    _end_call_requested = False  # flips True once the end_call tool's grace period elapses uninterrupted
+    _end_call_task: asyncio.Task | None = None  # pending grace-period timer for the above, cancelled if the caller speaks again first
     # Last filler phrase actually spoken, so the next one can avoid
     # repeating it back-to-back - see pick_filler_phrase in llm_service.py.
     _last_filler: str | None = None
+    # Same anti-repeat purpose, for the fast no-LLM goodbye/thanks/greeting
+    # replies - see pick_fast_reply in app/voice/fast_reply_service.py.
+    _last_fast_reply: str | None = None
     _dg_stream = None       # active StreamingTranscriber (opened on first speech chunk)
     _active_task: asyncio.Task | None = None  # current greeting/run_pipeline task, cancellable on barge-in
     _barge_in_streak = 0    # consecutive chunks over threshold while agent is speaking/processing
@@ -499,7 +522,7 @@ async def twilio_stream_endpoint(websocket: WebSocket):
     # without a redeploy.
     TURN_HEURISTIC_ENABLED = _TURN_HEURISTIC_ENABLED_DEFAULT
     BARGE_IN_STREAK_NEEDED = 4  # ~80ms of sustained signal required before cancelling the agent
-    RETRIEVAL_FILLER_DELAY_SECONDS = 1.2  # speak a filler if RAG/LLM hasn't produced anything by then
+    RETRIEVAL_FILLER_DELAY_SECONDS = 1.2  # speak a filler if a KB lookup hasn't produced anything by then
     # Re-read live from the admin panel once the call starts (below), same as
     # TURN_HEURISTIC_ENABLED, so an admin's on/off toggle takes effect without
     # a redeploy, for every agent, regardless of that agent's own filler_phrases field.
@@ -730,7 +753,7 @@ async def twilio_stream_endpoint(websocket: WebSocket):
               f"caller's speech is gated by the barge-in threshold, not normal listening, until this resolves")
 
     async def run_pipeline(user_message: str, gen: int):
-        nonlocal is_processing
+        nonlocal is_processing, _end_call_task, _last_fast_reply
         is_processing = True
         full_reply_parts: list[str] = []
         _retrieval_filler_task: asyncio.Task | None = None
@@ -738,10 +761,11 @@ async def twilio_stream_endpoint(websocket: WebSocket):
 
         async def _cover_retrieval_delay():
             nonlocal _last_filler
-            # RAG lookups + the LLM's own "thinking" time can occasionally run
-            # long before anything is said. If nothing has been spoken within
-            # this window, say a filler phrase so the caller hears something
-            # instead of dead air, rather than cancelling or rushing the work.
+            # Only ever started around an actual knowledge-base lookup (see
+            # _dispatch_tool's internal_kb_search branch below) - a filler
+            # like "let me check that for you" only makes sense while the
+            # agent is genuinely consulting the KB, not while it's just
+            # thinking or running an unrelated tool.
             await asyncio.sleep(RETRIEVAL_FILLER_DELAY_SECONDS)
             category = classify_filler_category(user_message)
             filler = pick_filler_phrase(agent, category, last_used=_last_filler)
@@ -759,8 +783,39 @@ async def twilio_stream_endpoint(websocket: WebSocket):
             await _speak(text, gen)
 
         try:
-            if FILLER_PHRASES_ENABLED:
-                _retrieval_filler_task = asyncio.create_task(_cover_retrieval_delay())
+            if FAST_REPLY_ENABLED:
+                from app.voice.fast_reply_service import classify_fast_intent, pick_fast_reply
+                fast_category = classify_fast_intent(user_message)
+                if fast_category:
+                    # Unambiguous turn (bare goodbye/thanks/greeting) - skip
+                    # the RAG+LLM round trip entirely and answer instantly.
+                    reply_text = pick_fast_reply(fast_category, last_used=_last_fast_reply)
+                    _last_fast_reply = reply_text
+                    print(f"[Twilio] Fast reply ({fast_category}): {reply_text!r}")
+                    _save_fast_user_task = asyncio.create_task(
+                        asyncio.to_thread(save_message, conversation_id, user_id, "user", user_message)
+                    )
+                    await _speak(reply_text, gen)
+                    # Wait for the user save before the assistant save so the
+                    # two can never land out of order (found live with "hello"
+                    # fast-pathing ahead of its own background save).
+                    try:
+                        await _save_fast_user_task
+                    except Exception:
+                        pass
+                    await asyncio.to_thread(save_message, conversation_id, user_id, "assistant", reply_text)
+                    if fast_category == "goodbye" and END_CALL_ALLOWED:
+                        from app.telephony.shared import schedule_end_call, END_CALL_GRACE_SECONDS
+                        print(f"[Twilio] Fast goodbye - ending call in {END_CALL_GRACE_SECONDS}s "
+                              f"unless the caller speaks again")
+                        if _end_call_task and not _end_call_task.done():
+                            _end_call_task.cancel()
+
+                        def _mark_end_call():
+                            nonlocal _end_call_requested
+                            _end_call_requested = True
+                        _end_call_task = schedule_end_call(_mark_end_call)
+                    return
 
             # History fetch and user-message save are independent Supabase
             # round trips - run the save in the background (the turn already
@@ -816,8 +871,27 @@ async def twilio_stream_endpoint(websocket: WebSocket):
                 if tool_name:
                     from app.integrations.meeting_tools import MEETING_KINDS, execute_meeting_tool
                     from app.voice.llm_service import tool_steps_to_messages
+                    from app.telephony.shared import schedule_end_call, END_CALL_GRACE_SECONDS
 
                     async def _dispatch_tool(fn: dict | None, args: dict) -> str:
+                        nonlocal _end_call_task, _retrieval_filler_task
+                        if fn and fn.get("kind") == "internal_end_call":
+                            # end_call already said its goodbye as the spoken
+                            # text preceding this tool call in the same turn -
+                            # no further LLM round-trip needed, just arm the
+                            # (cancellable) hangup timer.
+                            if _retrieval_filler_task and not _retrieval_filler_task.done():
+                                _retrieval_filler_task.cancel()
+                            print(f"[Twilio] end_call tool invoked (reason={(args.get('reason') or '')!r}) - "
+                                  f"ending call in {END_CALL_GRACE_SECONDS}s unless the caller speaks again")
+                            if _end_call_task and not _end_call_task.done():
+                                _end_call_task.cancel()
+
+                            def _mark_end_call():
+                                nonlocal _end_call_requested
+                                _end_call_requested = True
+                            _end_call_task = schedule_end_call(_mark_end_call)
+                            return json.dumps({"ending": True})
                         if fn and fn.get("kind") == "internal_record_answer":
                             # record_answer is always fast (a DB write, no network call) -
                             # there's never a real delay worth covering, so the filler is
@@ -831,15 +905,20 @@ async def twilio_stream_endpoint(websocket: WebSocket):
                                 _retrieval_filler_task.cancel()
                             return await _record_answer_tool(args)
                         if fn and fn.get("kind") == "internal_kb_search":
-                            return await _execute_kb_search(args, user_message)
+                            # Only here does a filler ("let me check that for
+                            # you") make sense - started right around the
+                            # actual KB lookup, not for meeting/webhook calls
+                            # or while the LLM is just thinking.
+                            if FILLER_PHRASES_ENABLED:
+                                _retrieval_filler_task = asyncio.create_task(_cover_retrieval_delay())
+                            try:
+                                return await _execute_kb_search(args, user_message)
+                            finally:
+                                if _retrieval_filler_task and not _retrieval_filler_task.done():
+                                    _retrieval_filler_task.cancel()
                         if fn and fn.get("kind") in MEETING_KINDS:
-                            # Calendar HTTP calls genuinely take time - leave the
-                            # retrieval filler running so it can cover the wait.
                             return await execute_meeting_tool(fn, args, agent, user_id, conversation_id)
                         if fn:
-                            # A webhook call genuinely can be slow (an external HTTP
-                            # request) - leave the retrieval filler task running so it
-                            # can still cover that if needed.
                             return await _execute_webhook_twilio(fn, args)
                         return "{}"
 
@@ -850,15 +929,23 @@ async def twilio_stream_endpoint(websocket: WebSocket):
                     # 2026-11-12). Mirrors telephony_plivo.py / websockets.py.
                     executed: list[tuple] = []
                     spoke_after_tools = False
+                    ended_by_tool = False
                     while tool_name and len(executed) < 3:
                         print(f"[Twilio] tool call {len(executed) + 1}: {tool_name}({tool_args})")
                         fn = next((f for f in _tool_functions if f["name"] == tool_name), None)
                         tool_result = await _dispatch_tool(fn, tool_args)
                         executed.append((tool_name, call_id, tool_args, tool_result))
+                        if fn and fn.get("kind") == "internal_end_call":
+                            # Don't ask the model for yet another turn after
+                            # this - it already said its goodbye as the text
+                            # preceding this tool call, and the hangup timer
+                            # is already armed.
+                            ended_by_tool = True
+                            break
                         tool_name, tool_args, call_id, spoke_after_tools = await _consume_detect(
                             conv_msgs + tool_steps_to_messages(executed)
                         )
-                    if tool_name or not spoke_after_tools:
+                    if not ended_by_tool and (tool_name or not spoke_after_tools):
                         # Step cap reached or the follow-up detect produced
                         # nothing to say - speak from the last tool result the
                         # proven way.
@@ -910,6 +997,14 @@ async def twilio_stream_endpoint(websocket: WebSocket):
             data = json.loads(raw)
             event = data.get("event")
 
+            # Only honor a pending end_call while the agent is neither mid-
+            # reply nor mid-turn - belt-and-suspenders alongside the
+            # cancel-on-speech-detected above, in case the grace period
+            # happened to elapse in the same instant a new turn started.
+            if _end_call_requested and not is_speaking and not is_processing:
+                print("[Twilio] Ending call - end_call tool requested hangup")
+                break
+
             if event == "start":
                 stream_sid = data["start"]["streamSid"]
                 twilio_call_sid = data["start"].get("callSid") or None
@@ -922,6 +1017,16 @@ async def twilio_stream_endpoint(websocket: WebSocket):
                 from app.admin.admin_config_service import get as get_admin_config
                 TURN_HEURISTIC_ENABLED = (await asyncio.to_thread(get_admin_config, "turn_heuristic_enabled")) != "false"
                 FILLER_PHRASES_ENABLED = (await asyncio.to_thread(get_admin_config, "filler_phrases_enabled")) != "false"
+                FAST_REPLY_ENABLED = (await asyncio.to_thread(get_admin_config, "fast_reply_enabled")) != "false"
+                # Offered by default on every call - gated by both the
+                # admin-wide kill switch and this agent's own toggle (the
+                # "Custom functions" card in the agents UI), either of which
+                # can turn it off. See app.telephony.shared.build_end_call_tool.
+                END_CALL_ALLOWED = (await asyncio.to_thread(get_admin_config, "end_call_tool_enabled")) != "false" \
+                    and agent.get("end_call_tool_enabled", True) is not False
+                if END_CALL_ALLOWED:
+                    from app.telephony.shared import build_end_call_tool
+                    _tool_functions = _tool_functions + [build_end_call_tool()]
                 if await asyncio.to_thread(get_admin_config, "voice_pipeline") == "realtime":
                     from app.telephony.shared import run_realtime_telephony_bridge
 
@@ -952,7 +1057,8 @@ async def twilio_stream_endpoint(websocket: WebSocket):
                     break
 
                 greeting = greeting_override or (
-                    agent.get("first_message") if agent.get("first_message_enabled") else None
+                    (agent.get("first_message") or f"Hey! I'm {agent.get('name', 'your assistant')}. How can I help you today?")
+                    if agent.get("first_message_enabled") else None
                 )
                 if greeting:
                     _speech_gen += 1
@@ -1026,6 +1132,14 @@ async def twilio_stream_endpoint(websocket: WebSocket):
                     _turn_extensions_used = 0  # real speech resumed - give the next pause a fresh budget
                     # Open streaming transcriber on first speech chunk
                     if _dg_stream is None:
+                        if _end_call_task and not _end_call_task.done():
+                            # Real speech just started - clear proof the call
+                            # isn't actually over, so cancel the pending
+                            # end_call hangup outright rather than let it
+                            # fire underneath this new turn.
+                            print("[Twilio] Caller started speaking - cancelling pending end_call hangup")
+                            _end_call_task.cancel()
+                            _end_call_task = None
                         try:
                             _dg_stream = get_streaming_transcriber()
                             await _dg_stream.start()
@@ -1107,6 +1221,8 @@ async def twilio_stream_endpoint(websocket: WebSocket):
         # sent" once it tries to write to the socket we're about to close.
         if _active_task and not _active_task.done():
             _active_task.cancel()
+        if _end_call_task and not _end_call_task.done():
+            _end_call_task.cancel()
         # Clean up any open Deepgram stream
         if _dg_stream:
             try:

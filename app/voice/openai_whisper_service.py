@@ -24,6 +24,10 @@ _azure_openai = (
 
 
 _MIN_AUDIO_SECONDS = 0.15  # Whisper's API requires >= 0.1s - stay safely above that
+_TRANSCRIBE_PROMPT = "Transcribe in English."
+# On quiet/unclear audio, Whisper sometimes hallucinates by echoing this
+# prompt back verbatim instead of returning empty text - treating an exact
+# match as "no speech" avoids the agent replying as if that were real input.
 
 
 async def _transcribe(file_tuple: tuple) -> str | None:
@@ -36,17 +40,19 @@ async def _transcribe(file_tuple: tuple) -> str | None:
             deployment = get_config("azure_openai_transcribe_deployment") or AZURE_OPENAI_TRANSCRIBE_DEPLOYMENT
             resp = await _azure_openai.audio.transcriptions.create(
                 model=deployment, file=file_tuple, language="en",
+                prompt=_TRANSCRIBE_PROMPT,
             )
             text = resp.text.strip()
-            return text if text else None
+            return text if text and text != _TRANSCRIBE_PROMPT else None
         except Exception as e:
             print(f"[Whisper] Azure transcribe error: {e} - falling back to plain OpenAI")
     try:
         resp = await _openai.audio.transcriptions.create(
             model="whisper-1", file=file_tuple, language="en",
+            prompt=_TRANSCRIBE_PROMPT,
         )
         text = resp.text.strip()
-        return text if text else None
+        return text if text and text != _TRANSCRIBE_PROMPT else None
     except Exception as e:
         print(f"[Whisper] Error: {e}")
         return None

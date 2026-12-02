@@ -42,6 +42,12 @@ async def text_to_speech_stream(text: str):
             yield chunk
         return
 
+    if get_config("tts_provider") == "frontier_game_of_tones":
+        from app.voice.frontier_game_of_tones_service import text_to_speech_frontier
+        async for chunk in text_to_speech_frontier(text):
+            yield chunk
+        return
+
     print(f"[ElevenLabs] Requesting TTS for: {text[:60]}")
     chunk_count = 0
     voice_id = get_config("tts_elevenlabs_voice_id") or TTS_VOICE_ID
