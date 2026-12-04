@@ -316,77 +316,162 @@ async def test_detect_speech_dispatches_to_ten_when_configured(mocker):
 
 
 # ── ten_vad_service ──────────────────────────────────────────────────────
+#
+# _detect_speech_sync takes an already-resolved `handler` (or None) rather
+# than constructing a TenVad itself - see _get_or_create_handler below for
+# why: a fresh handler every call never let TEN VAD's internal noise-floor
+# tracking settle, so every window looked like speech (an actual bug caught
+# live - continuous speech=True even on silence).
 
-def test_ten_vad_detects_speech_above_threshold(mocker):
-    mock_vad_instance = MagicMock()
-    mock_vad_instance.process.return_value = (0.9, 1)
-    mock_ten_vad_cls = mocker.patch("ten_vad.TenVad", return_value=mock_vad_instance)
+def test_ten_vad_detects_speech_above_threshold():
+    mock_handler = MagicMock()
+    mock_handler.process.return_value = (0.9, 1)
 
     from app.voice.ten_vad_service import _detect_speech_sync
-    result = _detect_speech_sync(b"\x00\x01" * 512, sensitivity=0.5)
+    result = _detect_speech_sync(b"\x00\x01" * 512, sensitivity=0.5, handler=mock_handler)
 
     assert result is True
-    mock_ten_vad_cls.assert_called_once()
 
 
-def test_ten_vad_no_speech_below_threshold(mocker):
-    mock_vad_instance = MagicMock()
-    mock_vad_instance.process.return_value = (0.1, 0)
-    mocker.patch("ten_vad.TenVad", return_value=mock_vad_instance)
+def test_ten_vad_no_speech_below_threshold():
+    mock_handler = MagicMock()
+    mock_handler.process.return_value = (0.1, 0)
 
     from app.voice.ten_vad_service import _detect_speech_sync
-    result = _detect_speech_sync(b"\x00\x00" * 512, sensitivity=0.5)
+    result = _detect_speech_sync(b"\x00\x00" * 512, sensitivity=0.5, handler=mock_handler)
 
     assert result is False
 
 
-def test_ten_vad_higher_sensitivity_lowers_threshold(mocker):
+def test_ten_vad_higher_sensitivity_lowers_threshold():
     """sensitivity=1.0 must use a threshold low enough that a moderate
     probability (0.3) still counts as speech - same inverse mapping as
     Silero's in vad_service.py."""
-    mock_vad_instance = MagicMock()
-    mock_vad_instance.process.return_value = (0.3, 1)
-    mocker.patch("ten_vad.TenVad", return_value=mock_vad_instance)
+    mock_handler = MagicMock()
+    mock_handler.process.return_value = (0.3, 1)
 
     from app.voice.ten_vad_service import _detect_speech_sync
-    result = _detect_speech_sync(b"\x00\x01" * 512, sensitivity=1.0)
+    result = _detect_speech_sync(b"\x00\x01" * 512, sensitivity=1.0, handler=mock_handler)
 
     assert result is True
 
 
-def test_ten_vad_falls_back_to_rms_on_library_error(mocker):
-    """Missing libc++1 (or any other native-library failure) must degrade to
-    RMS energy detection instead of raising - same resilience contract as
-    Silero's fallback in vad_service.py, so a broken host never breaks calls."""
-    mocker.patch("ten_vad.TenVad", side_effect=OSError("libc++.so.1: cannot open shared object file"))
-
+def test_ten_vad_falls_back_to_rms_when_handler_unavailable():
+    """handler=None (set when _get_or_create_handler could not construct one,
+    e.g. libc++1 missing) must degrade to RMS energy detection instead of
+    raising - same resilience contract as Silero's fallback in vad_service.py,
+    so a broken host never breaks calls."""
     from app.voice.ten_vad_service import _detect_speech_sync
     loud = b"\x00\x7f" * 512   # large amplitude samples
     quiet = b"\x00\x00" * 512
 
-    assert _detect_speech_sync(loud, sensitivity=0.5) is True
-    assert _detect_speech_sync(quiet, sensitivity=0.5) is False
+    assert _detect_speech_sync(loud, sensitivity=0.5, handler=None) is True
+    assert _detect_speech_sync(quiet, sensitivity=0.5, handler=None) is False
 
 
-def test_ten_vad_pads_short_audio_instead_of_skipping(mocker):
+def test_ten_vad_falls_back_to_rms_on_handler_process_error():
+    mock_handler = MagicMock()
+    mock_handler.process.side_effect = OSError("native call failed")
+
+    from app.voice.ten_vad_service import _detect_speech_sync
+    loud = b"\x00\x7f" * 512
+
+    assert _detect_speech_sync(loud, sensitivity=0.5, handler=mock_handler) is True
+
+
+def test_ten_vad_pads_short_audio_instead_of_skipping():
     """Mirrors Silero's handling of a buffer shorter than one model window -
     pad up to HOP_SIZE rather than silently skipping the model call (which
     would always yield prob=0.0)."""
-    mock_vad_instance = MagicMock()
-    mock_vad_instance.process.return_value = (0.9, 1)
-    mocker.patch("ten_vad.TenVad", return_value=mock_vad_instance)
+    mock_handler = MagicMock()
+    mock_handler.process.return_value = (0.9, 1)
 
     from app.voice.ten_vad_service import _detect_speech_sync, HOP_SIZE
     short_audio = b"\x00\x01" * 10   # far fewer than HOP_SIZE samples
 
-    result = _detect_speech_sync(short_audio, sensitivity=0.5)
+    result = _detect_speech_sync(short_audio, sensitivity=0.5, handler=mock_handler)
 
     assert result is True
-    call_arg = mock_vad_instance.process.call_args.args[0]
+    call_arg = mock_handler.process.call_args.args[0]
     assert len(call_arg) == HOP_SIZE
 
 
+# ── ten_vad_service: one persistent handler per call ────────────────────
+
+def test_get_or_create_handler_reuses_same_task(mocker):
+    mocker.patch("ten_vad.TenVad", return_value=MagicMock())
+    from app.voice.ten_vad_service import _get_or_create_handler, _session_handlers
+    _session_handlers.clear()
+
+    class FakeTask:
+        def add_done_callback(self, cb):
+            pass
+
+    task = FakeTask()
+    h1 = _get_or_create_handler(task)
+    h2 = _get_or_create_handler(task)
+
+    assert h1 is h2
+
+
+def test_get_or_create_handler_isolates_different_tasks(mocker):
+    """Two concurrent calls (different asyncio Tasks) must never share a
+    handler - TEN VAD's internal state is per-stream, so sharing it between
+    two different phone calls would mix their audio together."""
+    mocker.patch("ten_vad.TenVad", side_effect=lambda **kw: MagicMock())
+    from app.voice.ten_vad_service import _get_or_create_handler, _session_handlers
+    _session_handlers.clear()
+
+    class FakeTask:
+        def add_done_callback(self, cb):
+            pass
+
+    h1 = _get_or_create_handler(FakeTask())
+    h2 = _get_or_create_handler(FakeTask())
+
+    assert h1 is not h2
+
+
+def test_get_or_create_handler_cleans_up_when_task_done(mocker):
+    mocker.patch("ten_vad.TenVad", return_value=MagicMock())
+    from app.voice.ten_vad_service import _get_or_create_handler, _session_handlers
+    _session_handlers.clear()
+
+    callbacks = {}
+
+    class FakeTask:
+        def add_done_callback(self, cb):
+            callbacks["cb"] = cb
+
+    task = FakeTask()
+    _get_or_create_handler(task)
+    assert task in _session_handlers
+
+    callbacks["cb"](task)   # simulate the call's task finishing
+
+    assert task not in _session_handlers
+
+
+async def test_detect_speech_reuses_handler_across_calls_in_same_task(mocker):
+    """The actual bug: a fresh handler every call never let TEN VAD's
+    noise-floor tracking settle, so it always reported speech=True. Two
+    detect_speech() calls made sequentially from the same test coroutine (one
+    asyncio Task, like one phone call's media loop) must construct TenVad
+    only once and reuse it."""
+    mock_instance = MagicMock()
+    mock_instance.process.return_value = (0.1, 0)
+    mock_ten_vad_cls = mocker.patch("ten_vad.TenVad", return_value=mock_instance)
+    from app.voice.ten_vad_service import detect_speech, _session_handlers
+    _session_handlers.clear()
+
+    await detect_speech(b"\x00\x00" * 512, 0.5)
+    await detect_speech(b"\x00\x00" * 512, 0.5)
+
+    mock_ten_vad_cls.assert_called_once()
+
+
 async def test_ten_vad_async_wrapper_runs_without_blocking(mocker):
+    mocker.patch("app.voice.ten_vad_service._get_or_create_handler", return_value=None)
     mocker.patch("app.voice.ten_vad_service._detect_speech_sync", return_value=True)
 
     from app.voice.ten_vad_service import detect_speech
