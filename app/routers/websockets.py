@@ -434,7 +434,10 @@ async def _run_realtime_agent_session(
     from app.agents.agent_rag_service import retrieve_agent_context, format_agent_context
     from app.kb.user_kb_rag import retrieve_user_kb_context, format_user_kb_context
     from app.admin.admin_config_service import get as get_admin_config
-    from app.telephony.shared import get_eligible_kb_documents, resolve_kb_search_doc_ids
+    from app.telephony.shared import (
+        get_eligible_kb_documents, resolve_kb_search_doc_ids,
+        schedule_end_call, END_CALL_GRACE_SECONDS,
+    )
 
     voice = await asyncio.to_thread(get_admin_config, "realtime_voice")
     _kb_documents = await get_eligible_kb_documents(agent, user_id)
@@ -470,8 +473,22 @@ async def _run_realtime_agent_session(
     _failure_reason: str | None = None
     _active_item_id: str | None = None
     _bytes_out_for_item: dict[str, int] = {}
+    _end_call_requested = False  # flips True once the end_call tool's grace period elapses uninterrupted
+    _end_call_task: "asyncio.Task | None" = None  # pending grace-period timer for the above, cancelled if the caller speaks again first
 
     async def _execute_tool(fn_name: str, args: dict) -> str:
+        nonlocal _end_call_task
+        if fn_name == "end_call":
+            print(f"[Agent Realtime] end_call tool invoked (reason={(args.get('reason') or '')!r}) - "
+                  f"ending session in {END_CALL_GRACE_SECONDS}s unless the caller speaks again")
+            if _end_call_task and not _end_call_task.done():
+                _end_call_task.cancel()
+
+            def _mark_end_call():
+                nonlocal _end_call_requested
+                _end_call_requested = True
+            _end_call_task = schedule_end_call(_mark_end_call)
+            return json.dumps({"ending": True})
         if fn_name == "search_knowledge_base":
             query = args.get("query", "")
             restrict_ids = resolve_kb_search_doc_ids(args, _kb_documents)
@@ -515,7 +532,7 @@ async def _run_realtime_agent_session(
             return json.dumps({"error": str(e)})
 
     async def _drain_realtime_events():
-        nonlocal _active_item_id, _failure_reason
+        nonlocal _active_item_id, _failure_reason, _end_call_task
         try:
             async for event in rt_session.events():
                 etype = event.get("type")
@@ -531,6 +548,10 @@ async def _run_realtime_agent_session(
                     await manager.send_bytes(websocket, resample_pcm16(raw_24k, from_rate=24000, to_rate=sample_rate))
 
                 elif etype == "input_audio_buffer.speech_started":
+                    if _end_call_task and not _end_call_task.done():
+                        print("[Agent Realtime] Caller started speaking - cancelling pending end_call hangup")
+                        _end_call_task.cancel()
+                        _end_call_task = None
                     if _active_item_id:
                         await rt_session.cancel_response()
                         elapsed_ms = int(_bytes_out_for_item.get(_active_item_id, 0) / rt_session.bytes_per_ms)
@@ -561,7 +582,13 @@ async def _run_realtime_agent_session(
                         args = {}
                     print(f"[Agent Realtime] tool call: {fn_name}({args})")
                     result = await _execute_tool(fn_name, args)
-                    await rt_session.send_tool_result(call_id, result)
+                    # end_call already said its goodbye as the preceding
+                    # text in this same model turn - asking the model to
+                    # react to the tool result would just prompt a
+                    # redundant follow-up reply right as the session is
+                    # ending, so skip create_response for it alone (mirrors
+                    # app.telephony.shared.run_realtime_telephony_bridge).
+                    await rt_session.send_tool_result(call_id, result, create_response=(fn_name != "end_call"))
 
                 elif etype == "response.done":
                     if _active_item_id:
@@ -585,6 +612,13 @@ async def _run_realtime_agent_session(
     try:
         while True:
             data = await websocket.receive()
+            # Only honor a pending end_call once the model isn't mid-item -
+            # belt-and-suspenders alongside the speech_started cancellation
+            # above, in case the grace period elapsed in the same instant
+            # the caller started a new turn.
+            if _end_call_requested and not _active_item_id:
+                print("[Agent Realtime] Ending session - end_call tool requested hangup")
+                break
             if "bytes" in data and data["bytes"]:
                 await rt_session.append_audio(resample_pcm16(data["bytes"], from_rate=sample_rate, to_rate=24000))
             elif "text" in data and data["text"]:
@@ -602,6 +636,8 @@ async def _run_realtime_agent_session(
     except Exception as e:
         _failure_reason = str(e)[:500]
     finally:
+        if _end_call_task and not _end_call_task.done():
+            _end_call_task.cancel()
         drain_task.cancel()
         await rt_session.close()
 
@@ -666,6 +702,18 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
     _meeting_tools = await get_meeting_tool_functions(agent, user_id)
     if _meeting_tools:
         _tool_functions = _tool_functions + _meeting_tools
+
+    # Offered by default, same gating as the phone routers (admin-wide kill
+    # switch AND this agent's own toggle) - see
+    # app.telephony.shared.build_end_call_tool. Without this, a browser test
+    # session never matches real call behavior: the model says goodbye but
+    # has no way to actually end the session (found live 2026-12-04).
+    from app.admin.admin_config_service import get as get_admin_config
+    _end_call_allowed = (await asyncio.to_thread(get_admin_config, "end_call_tool_enabled")) != "false" \
+        and agent.get("end_call_tool_enabled", True) is not False
+    if _end_call_allowed:
+        from app.telephony.shared import build_end_call_tool
+        _tool_functions = _tool_functions + [build_end_call_tool()]
 
     _hr = (agent.get("hr_instructions") or "").strip()
     # Folded in unconditionally (like app.telephony.shared.build_phone_system_prompt
@@ -799,6 +847,10 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
     # replies - see pick_fast_reply in app/voice/fast_reply_service.py.
     _last_fast_reply: str | None = None
 
+    # end_call tool state - same pattern as app/routers/telephony_twilio.py.
+    _end_call_requested = False  # flips True once the end_call tool's grace period elapses uninterrupted
+    _end_call_task: asyncio.Task | None = None  # pending grace-period timer for the above, cancelled if the caller speaks again first
+
     await manager.send_json(websocket, {
         "type": "ready",
         "conversation_id": conversation_id,
@@ -912,7 +964,7 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                     _retrieval_filler_task.cancel()
 
             if FAST_REPLY_ENABLED:
-                nonlocal _last_fast_reply
+                nonlocal _last_fast_reply, _end_call_task
                 from app.voice.fast_reply_service import classify_fast_intent, pick_fast_reply
                 fast_category = classify_fast_intent(transcript)
                 if fast_category:
@@ -933,6 +985,17 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                     except Exception:
                         pass
                     await asyncio.to_thread(save_message, conversation_id, user_id, "assistant", reply_text)
+                    if fast_category == "goodbye" and _end_call_allowed:
+                        from app.telephony.shared import schedule_end_call, END_CALL_GRACE_SECONDS
+                        print(f"[Agent Pipeline] Fast goodbye - ending session in {END_CALL_GRACE_SECONDS}s "
+                              f"unless the caller speaks again")
+                        if _end_call_task and not _end_call_task.done():
+                            _end_call_task.cancel()
+
+                        def _mark_end_call():
+                            nonlocal _end_call_requested
+                            _end_call_requested = True
+                        _end_call_task = schedule_end_call(_mark_end_call)
                     session.state = AgentState.LISTENING
                     await manager.send_json(websocket, {"type": "state", "state": "LISTENING"})
                     return
@@ -1040,9 +1103,26 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                     if tool_name and call_id:
                         from app.integrations.meeting_tools import MEETING_KINDS, execute_meeting_tool
                         from app.voice.llm_service import tool_steps_to_messages
+                        from app.telephony.shared import schedule_end_call, END_CALL_GRACE_SECONDS
 
                         async def _dispatch_tool(fn: dict | None, args: dict) -> str:
-                            nonlocal _retrieval_filler_task
+                            nonlocal _retrieval_filler_task, _end_call_task
+                            if fn and fn.get("kind") == "internal_end_call":
+                                # end_call already said its goodbye as the
+                                # spoken text preceding this tool call in the
+                                # same turn - just arm the (cancellable)
+                                # hangup timer, same as the phone pipelines.
+                                _cancel_retrieval_filler()
+                                print(f"[Agent Pipeline] end_call tool invoked (reason={(args.get('reason') or '')!r}) - "
+                                      f"ending session in {END_CALL_GRACE_SECONDS}s unless the caller speaks again")
+                                if _end_call_task and not _end_call_task.done():
+                                    _end_call_task.cancel()
+
+                                def _mark_end_call():
+                                    nonlocal _end_call_requested
+                                    _end_call_requested = True
+                                _end_call_task = schedule_end_call(_mark_end_call)
+                                return json.dumps({"ending": True})
                             if fn and fn.get("kind") == "internal_kb_search":
                                 # Only here does a filler ("let me check that
                                 # for you") make sense - started right around
@@ -1192,6 +1272,14 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
         while True:
             data = await websocket.receive()
 
+            # Only honor a pending end_call while idle (mirrors
+            # app/routers/telephony_twilio.py) - belt-and-suspenders
+            # alongside the speech-started cancellation below, in case the
+            # grace period elapsed in the same instant a new turn started.
+            if _end_call_requested and session.state == AgentState.LISTENING:
+                print("[Agent WS] Ending session - end_call tool requested hangup")
+                break
+
             if "bytes" in data and data["bytes"]:
                 audio_bytes = data["bytes"]
 
@@ -1221,6 +1309,14 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                         speech_chunks += 1
                         silence_chunks = 0
                         if speech_chunks == 1:
+                            if _end_call_task and not _end_call_task.done():
+                                # Real speech just started - clear proof the
+                                # session isn't actually over, so cancel the
+                                # pending end_call hangup outright rather
+                                # than let it fire underneath this new turn.
+                                print("[Agent WS] Caller started speaking - cancelling pending end_call hangup")
+                                _end_call_task.cancel()
+                                _end_call_task = None
                             await manager.send_json(websocket, {"type": "state", "state": "PROCESSING"})
                             _dg_stream = get_streaming_transcriber()
                             try:
@@ -1310,6 +1406,8 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
         import traceback; traceback.print_exc()
         _ws_failure_reason = str(e)[:500]
     finally:
+        if _end_call_task and not _end_call_task.done():
+            _end_call_task.cancel()
         manager.remove_session(session)
         loop = asyncio.get_event_loop()
         if loop.is_running():
