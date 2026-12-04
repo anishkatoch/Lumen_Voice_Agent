@@ -84,15 +84,52 @@ async def update_admin_config(request: Request, current_user: dict = Depends(get
 
 @router.get("/api/admin/turn-heuristics")
 async def admin_get_turn_heuristics(current_user: dict = Depends(get_current_user)):
-    """Read-only: the actual word/phrase lists the phone-call turn-taking
-    heuristic (app/voice/turn_heuristics.py) looks for, so the admin panel
-    never hardcodes a second copy that could drift out of sync with the code."""
+    """The word/phrase lists the phone-call turn-taking heuristic
+    (app/voice/turn_heuristics.py) actually looks for right now - the
+    built-in defaults, unless an admin override is saved below, so the
+    panel never drifts out of sync with what a live call uses."""
     _require_admin(current_user)
-    from app.voice.turn_heuristics import FILLER_WORDS, CONNECTOR_PHRASES, NUMBER_WORDS
+    from app.voice.turn_heuristics import _effective_words
+    filler_words, connector_phrases, number_words = await asyncio.to_thread(_effective_words)
     return {
-        "filler_words": sorted(FILLER_WORDS),
-        "connector_phrases": sorted(CONNECTOR_PHRASES),
-        "number_words": sorted(NUMBER_WORDS),
+        "filler_words": sorted(filler_words),
+        "connector_phrases": sorted(connector_phrases),
+        "number_words": sorted(number_words),
+    }
+
+@router.put("/api/admin/turn-heuristics")
+async def admin_update_turn_heuristics(request: Request, current_user: dict = Depends(get_current_user)):
+    """Lets an admin add to or edit the turn-taking word/phrase lists without
+    a redeploy. Each field is optional; an empty list reverts that field to
+    app/voice/turn_heuristics.py's built-in defaults."""
+    _require_admin(current_user)
+    body = await request.json()
+    FIELDS = {
+        "filler_words": "turn_heuristic_filler_words",
+        "connector_phrases": "turn_heuristic_connector_phrases",
+        "number_words": "turn_heuristic_number_words",
+    }
+    updates: dict[str, str] = {}
+    for field, config_key in FIELDS.items():
+        if field not in body:
+            continue
+        values = body[field]
+        if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+            raise HTTPException(status_code=400, detail=f"{field} must be a list of strings")
+        cleaned = [v.strip().lower() for v in values if v.strip()]
+        updates[config_key] = ",".join(cleaned)
+    if not updates:
+        raise HTTPException(status_code=400, detail="No valid fields provided")
+
+    from app.admin.admin_config_service import save
+    await asyncio.to_thread(save, updates)
+
+    from app.voice.turn_heuristics import _effective_words
+    filler_words, connector_phrases, number_words = await asyncio.to_thread(_effective_words)
+    return {
+        "filler_words": sorted(filler_words),
+        "connector_phrases": sorted(connector_phrases),
+        "number_words": sorted(number_words),
     }
 
 @router.get("/api/admin/status")

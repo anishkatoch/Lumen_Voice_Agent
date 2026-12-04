@@ -434,46 +434,94 @@ function LlmTestButton({ provider, model, unsaved }: { provider: string; model: 
   );
 }
 
-function WordChips({ words }: { words: string[] }) {
+function EditableWordList({ label, words, onChange }: {
+  label: string; words: string[]; onChange: (words: string[]) => void;
+}) {
+  const [draft, setDraft] = useState("");
+
+  function add() {
+    const w = draft.trim().toLowerCase();
+    if (w && !words.includes(w)) onChange([...words, w]);
+    setDraft("");
+  }
+
+  function remove(w: string) {
+    onChange(words.filter(x => x !== w));
+  }
+
   return (
-    <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-      {words.map(w => (
-        <span key={w} style={{
-          fontSize: 12, fontFamily: "var(--font-mono)", padding: "3px 8px",
-          borderRadius: "var(--r-sm)", background: "var(--surface-2)", color: "var(--ink-muted)",
-        }}>{w}</span>
-      ))}
+    <div>
+      <p style={{ fontSize: 12, color: "var(--ink-muted)", marginBottom: 6 }}>{label}</p>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+        {words.map(w => (
+          <span key={w} style={{
+            display: "flex", alignItems: "center", gap: 5,
+            fontSize: 12, fontFamily: "var(--font-mono)", padding: "3px 6px 3px 8px",
+            borderRadius: "var(--r-sm)", background: "var(--surface-2)", color: "var(--ink-muted)",
+          }}>
+            {w}
+            <button type="button" onClick={() => remove(w)} aria-label={`Remove ${w}`}
+              style={{ display: "flex", background: "none", border: "none", padding: 0, color: "var(--ink-faint)", cursor: "pointer" }}>
+              <X size={11} />
+            </button>
+          </span>
+        ))}
+        {words.length === 0 && <span style={{ fontSize: 12, color: "var(--ink-faint)" }}>None</span>}
+      </div>
+      <div style={{ display: "flex", gap: 6 }}>
+        <input className="input" value={draft} onChange={e => setDraft(e.target.value)}
+          onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); add(); } }}
+          placeholder="Add a word or phrase…" style={{ maxWidth: 240 }} />
+        <button type="button" className="btn btn-ghost btn-sm" onClick={add} disabled={!draft.trim()}>Add</button>
+      </div>
     </div>
   );
 }
 
 function TurnHeuristicWordsPanel() {
-  const [words, setWords] = useState<TurnHeuristicWords | null>(null);
+  const [saved_, setSaved_] = useState<TurnHeuristicWords | null>(null);
+  const [local, setLocal] = useState<TurnHeuristicWords | null>(null);
   const [err, setErr] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
 
   useEffect(() => {
     api<TurnHeuristicWords>("/api/admin/turn-heuristics")
-      .then(setWords)
+      .then(w => { setSaved_(w); setLocal(w); })
       .catch(e => setErr(e instanceof Error ? e.message : "Failed to load"));
   }, []);
 
+  async function handleSave() {
+    if (!local) return;
+    setSaving(true); setErr(""); setJustSaved(false);
+    try {
+      const updated = await api<TurnHeuristicWords>("/api/admin/turn-heuristics", {
+        method: "PUT",
+        body: JSON.stringify(local),
+      });
+      setSaved_(updated); setLocal(updated);
+      setJustSaved(true); setTimeout(() => setJustSaved(false), 2000);
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : "Save failed");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   if (err) return <Notice>{err}</Notice>;
-  if (!words) return <p style={{ fontSize: 12.5, color: "var(--ink-faint)" }}>Loading…</p>;
+  if (!local) return <p style={{ fontSize: 12.5, color: "var(--ink-faint)" }}>Loading…</p>;
+
+  const dirty = JSON.stringify(saved_) !== JSON.stringify(local);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div>
-        <p style={{ fontSize: 12, color: "var(--ink-muted)", marginBottom: 6 }}>Filler sounds</p>
-        <WordChips words={words.filler_words} />
-      </div>
-      <div>
-        <p style={{ fontSize: 12, color: "var(--ink-muted)", marginBottom: 6 }}>Trailing connector phrases</p>
-        <WordChips words={words.connector_phrases} />
-      </div>
-      <div>
-        <p style={{ fontSize: 12, color: "var(--ink-muted)", marginBottom: 6 }}>Numbers (any trailing digit or number word)</p>
-        <WordChips words={words.number_words} />
-      </div>
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <EditableWordList label="Filler sounds" words={local.filler_words}
+        onChange={w => setLocal({ ...local, filler_words: w })} />
+      <EditableWordList label="Trailing connector phrases" words={local.connector_phrases}
+        onChange={w => setLocal({ ...local, connector_phrases: w })} />
+      <EditableWordList label="Numbers (any trailing digit or number word)" words={local.number_words}
+        onChange={w => setLocal({ ...local, number_words: w })} />
+      {dirty && <SaveButton saving={saving} saved={justSaved} onClick={handleSave} label="Save word lists" />}
     </div>
   );
 }

@@ -82,6 +82,13 @@ DEFAULTS: dict[str, str] = {
     # needs the system package libc++1 on the host or it silently falls back
     # to RMS energy detection (see that module's exception handling).
     "vad_provider": "silero",   # silero | ten
+    # Turn-taking heuristic word/phrase lists (app/voice/turn_heuristics.py) -
+    # comma-separated, empty string meaning "use that module's built-in
+    # defaults". Lets an admin add or edit entries from the panel without a
+    # redeploy; see app/voice/turn_heuristics.py:_effective_words.
+    "turn_heuristic_filler_words": "",
+    "turn_heuristic_connector_phrases": "",
+    "turn_heuristic_number_words": "",
 }
 
 

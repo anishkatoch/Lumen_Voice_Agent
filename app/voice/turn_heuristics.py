@@ -54,6 +54,27 @@ _WORD_RE = re.compile(r"[a-z']+")
 _TRAILING_DIGITS_RE = re.compile(r"\d\s*$")
 
 
+def _split(value: str) -> list[str]:
+    return [w.strip().lower() for w in value.split(",") if w.strip()]
+
+
+def _effective_words() -> tuple[set[str], tuple[str, ...], set[str]]:
+    """The admin panel (app/routers/admin.py) lets an admin add to or edit
+    these lists without a redeploy - stored as comma-separated strings in
+    admin_config, empty meaning "use the built-in defaults above"."""
+    from app.admin.admin_config_service import get_all
+    cfg = get_all()
+
+    filler_override = cfg.get("turn_heuristic_filler_words", "")
+    connector_override = cfg.get("turn_heuristic_connector_phrases", "")
+    number_override = cfg.get("turn_heuristic_number_words", "")
+
+    filler_words = set(_split(filler_override)) if filler_override.strip() else FILLER_WORDS
+    connector_phrases = tuple(_split(connector_override)) if connector_override.strip() else CONNECTOR_PHRASES
+    number_words = set(_split(number_override)) if number_override.strip() else NUMBER_WORDS
+    return filler_words, connector_phrases, number_words
+
+
 def sounds_unfinished(text: str | None) -> bool:
     """Best-effort guess that `text` is a mid-thought fragment rather than
     a completed utterance."""
@@ -64,7 +85,9 @@ def sounds_unfinished(text: str | None) -> bool:
         return False
     lowered = stripped.lower()
 
-    if lowered.endswith(CONNECTOR_PHRASES):
+    filler_words, connector_phrases, number_words = _effective_words()
+
+    if lowered.endswith(connector_phrases):
         return True
     if stripped.endswith((",", "-", "–", "—")):
         return True
@@ -72,7 +95,7 @@ def sounds_unfinished(text: str | None) -> bool:
         return True
 
     words = _WORD_RE.findall(lowered)
-    if words and (words[-1] in FILLER_WORDS or words[-1] in NUMBER_WORDS):
+    if words and (words[-1] in filler_words or words[-1] in number_words):
         return True
 
     return False

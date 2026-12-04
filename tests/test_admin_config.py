@@ -132,14 +132,26 @@ class TestAdminConfigRoute:
         assert mock_save.call_args.args[0][TURN_HEURISTIC_KEY] == "false"
 
 
-# ── GET /api/admin/turn-heuristics ──────────────────────────────────────────
+# ── GET/PUT /api/admin/turn-heuristics ──────────────────────────────────────
 
 class TestTurnHeuristicsRoute:
-    """The admin panel's read-only display of what the phone-call turn-taking
-    heuristic actually looks for (app/voice/turn_heuristics.py) - must read
-    the real module constants, never a hand-maintained second copy."""
+    """The admin panel's display of what the phone-call turn-taking heuristic
+    actually looks for (app/voice/turn_heuristics.py) - the built-in
+    defaults unless an admin has saved an override - and the PUT that lets
+    an admin add to or edit those lists without a redeploy."""
 
-    async def test_returns_the_real_word_lists(self, client):
+    def _no_real_db(self, mocker):
+        # Keeps these tests from making a real Supabase call with the fake
+        # creds conftest sets - get_all() catches the error and falls back
+        # to DEFAULTS, same as production would on a transient DB hiccup.
+        mocker.patch("app.admin.admin_config_service.get_supabase", side_effect=RuntimeError("no db in tests"))
+        import app.admin.admin_config_service as acs
+        acs._cache = {}
+        acs._cache_time = 0.0
+        return acs
+
+    async def test_returns_the_real_word_lists(self, client, mocker):
+        self._no_real_db(mocker)
         from app.voice.turn_heuristics import FILLER_WORDS, CONNECTOR_PHRASES, NUMBER_WORDS
 
         resp = await client.get("/api/admin/turn-heuristics", headers=_admin_auth())
@@ -153,6 +165,41 @@ class TestTurnHeuristicsRoute:
 
     async def test_requires_admin(self, client):
         resp = await client.get("/api/admin/turn-heuristics", headers=_user_auth())
+        assert resp.status_code == 403
+
+    async def test_put_saves_admin_override_and_returns_it(self, client, mocker):
+        acs = self._no_real_db(mocker)
+        mock_save = mocker.patch("app.admin.admin_config_service.save",
+                                  side_effect=lambda updates: acs._cache.update(updates))
+
+        resp = await client.put("/api/admin/turn-heuristics", headers=_admin_auth(),
+                                 json={"filler_words": ["um", "Uh", "er", ""]})
+
+        assert resp.status_code == 200
+        assert mock_save.call_args.args[0] == {"turn_heuristic_filler_words": "um,uh,er"}
+        assert resp.json()["filler_words"] == ["er", "uh", "um"]
+
+    async def test_put_only_touches_the_fields_given(self, client, mocker):
+        acs = self._no_real_db(mocker)
+        mock_save = mocker.patch("app.admin.admin_config_service.save",
+                                  side_effect=lambda updates: acs._cache.update(updates))
+
+        await client.put("/api/admin/turn-heuristics", headers=_admin_auth(),
+                          json={"connector_phrases": ["one moment"]})
+
+        assert list(mock_save.call_args.args[0].keys()) == ["turn_heuristic_connector_phrases"]
+
+    async def test_put_rejects_non_list_field(self, client):
+        resp = await client.put("/api/admin/turn-heuristics", headers=_admin_auth(),
+                                 json={"filler_words": "um"})
+        assert resp.status_code == 400
+
+    async def test_put_rejects_empty_body(self, client):
+        resp = await client.put("/api/admin/turn-heuristics", headers=_admin_auth(), json={})
+        assert resp.status_code == 400
+
+    async def test_put_requires_admin(self, client):
+        resp = await client.put("/api/admin/turn-heuristics", headers=_user_auth(), json={"filler_words": ["um"]})
         assert resp.status_code == 403
 
 
