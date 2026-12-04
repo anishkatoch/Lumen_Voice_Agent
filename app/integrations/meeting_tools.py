@@ -452,7 +452,9 @@ async def _cancel_meeting(args: dict, agent: dict, user_id: str) -> str:
 
 
 async def _reschedule_meeting(args: dict, agent: dict, user_id: str) -> str:
-    from app.integrations.google_calendar_service import fetch_busy_intervals, update_calendar_event_time
+    from app.integrations.google_calendar_service import (
+        fetch_busy_intervals, update_calendar_event_time, get_valid_access_token,
+    )
     from app.integrations.meetings_repo import update_meeting_time
 
     row, err = await _find_target_meeting(args, agent, user_id, "old_start_time")
@@ -494,7 +496,12 @@ async def _reschedule_meeting(args: dict, agent: dict, user_id: str) -> str:
         old_end = datetime.fromisoformat(str(row["end_time"]).replace("Z", "+00:00")).astimezone(tz)
     except (KeyError, ValueError):
         old_end = old_start + duration if old_start else None
-    busy = await fetch_busy_intervals(user_id, new_start - buffer, new_end + buffer)
+    # Fetched once and reused for both Calendar calls below (this check and
+    # the move itself) - they each used to call get_valid_access_token
+    # independently, re-fetching (and possibly re-refreshing) the same token
+    # a few lines apart for no reason.
+    token = await get_valid_access_token(user_id)
+    busy = await fetch_busy_intervals(user_id, new_start - buffer, new_end + buffer, token=token)
     if old_start and old_end:
         busy = [(s, e) for s, e in busy if not (s >= old_start and e <= old_end)]
     if any(s < new_end + buffer and e > new_start - buffer for s, e in busy):
@@ -503,7 +510,7 @@ async def _reschedule_meeting(args: dict, agent: dict, user_id: str) -> str:
                 "caller has not agreed to.")
 
     tz_label = getattr(tz, "key", None) or "UTC"
-    await update_calendar_event_time(user_id, row["google_event_id"], new_start, new_end, tz_label)
+    await update_calendar_event_time(user_id, row["google_event_id"], new_start, new_end, tz_label, token=token)
     print(f"[Meeting] rescheduled meeting {row['id']} (event {row['google_event_id']}) "
           f"to {new_start.isoformat()} for user {user_id}")
     # Best-effort after the Google move succeeded - same reasoning as cancel.
@@ -521,7 +528,9 @@ async def _reschedule_meeting(args: dict, agent: dict, user_id: str) -> str:
 
 
 async def _book_meeting(args: dict, agent: dict, user_id: str, conversation_id: str | None) -> str:
-    from app.integrations.google_calendar_service import create_calendar_event, fetch_busy_intervals
+    from app.integrations.google_calendar_service import (
+        create_calendar_event, fetch_busy_intervals, get_valid_access_token,
+    )
 
     tz = _agent_tz(agent)
     now = datetime.now(tz)
@@ -563,7 +572,12 @@ async def _book_meeting(args: dict, agent: dict, user_id: str, conversation_id: 
     # Re-check the slot right before writing - the caller may have spent
     # minutes talking since check_availability, and another call (or the
     # owner) can have taken the slot in the meantime.
-    busy = await fetch_busy_intervals(user_id, start - buffer, end + buffer)
+    # Fetched once and reused for both Calendar calls below (this check and
+    # the event creation itself) - they each used to call
+    # get_valid_access_token independently, re-fetching (and possibly
+    # re-refreshing) the same token a few lines apart for no reason.
+    token = await get_valid_access_token(user_id)
+    busy = await fetch_busy_intervals(user_id, start - buffer, end + buffer, token=token)
     if any(b_start < end + buffer and b_end > start - buffer for b_start, b_end in busy):
         return (
             f"The {start.strftime('%A, %B %d at %I:%M %p')} slot was just taken. Apologize, "
@@ -578,7 +592,7 @@ async def _book_meeting(args: dict, agent: dict, user_id: str, conversation_id: 
     )
     tz_label = getattr(tz, "key", None) or "UTC"
     event = await create_calendar_event(
-        user_id, start, end, summary, description, attendee_email, tz_label,
+        user_id, start, end, summary, description, attendee_email, tz_label, token=token,
     )
 
     meet_link = event.get("hangoutLink") or ""

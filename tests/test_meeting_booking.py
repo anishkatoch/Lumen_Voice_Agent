@@ -231,6 +231,10 @@ class TestBookMeeting:
         create = AsyncMock(return_value=event or {"id": "evt-1", "hangoutLink": "https://meet.google.com/abc"})
         mocker.patch("app.integrations.google_calendar_service.fetch_busy_intervals", new=fetch)
         mocker.patch("app.integrations.google_calendar_service.create_calendar_event", new=create)
+        mocker.patch(
+            "app.integrations.google_calendar_service.get_valid_access_token",
+            new=AsyncMock(return_value=("tok-1", "primary")),
+        )
         save = mocker.patch("app.integrations.meetings_repo.create_meeting", return_value={"id": "m-1"})
         return fetch, create, save
 
@@ -422,6 +426,10 @@ class TestRescheduleMeeting:
                      new=AsyncMock(return_value=busy or []))
         patch_ev = AsyncMock(return_value={"id": "evt-1"})
         mocker.patch("app.integrations.google_calendar_service.update_calendar_event_time", new=patch_ev)
+        mocker.patch(
+            "app.integrations.google_calendar_service.get_valid_access_token",
+            new=AsyncMock(return_value=("tok-1", "primary")),
+        )
         upd = mocker.patch("app.integrations.meetings_repo.update_meeting_time")
         return patch_ev, upd
 

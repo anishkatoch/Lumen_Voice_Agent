@@ -36,6 +36,20 @@ OAUTH_SCOPES = (
 
 HTTP_TIMEOUT_S = 10
 
+# Shared pooled HTTP client, same reasoning as get_webhook_http_client in
+# app/telephony/shared.py: these calls happen mid-call (the caller/chat user
+# is waiting), and a fresh httpx.AsyncClient per call paid a new TCP+TLS
+# handshake every single time even though every call goes to the same
+# googleapis.com host. Timeouts stay per-request.
+_calendar_http_client: httpx.AsyncClient | None = None
+
+
+def _get_http_client() -> httpx.AsyncClient:
+    global _calendar_http_client
+    if _calendar_http_client is None:
+        _calendar_http_client = httpx.AsyncClient()
+    return _calendar_http_client
+
 
 class GoogleCalendarNotConfigured(RuntimeError):
     """GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET are not set on this deployment."""
@@ -91,14 +105,13 @@ async def exchange_code(code: str, redirect_uri: str) -> dict:
     """Exchange an OAuth authorization code for tokens. Returns
     {access_token, refresh_token, token_expiry (iso), connected_email}."""
     client_id, client_secret = _client_config()
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_S) as client:
-        resp = await client.post(GOOGLE_TOKEN_URL, data={
-            "code": code,
-            "client_id": client_id,
-            "client_secret": client_secret,
-            "redirect_uri": redirect_uri,
-            "grant_type": "authorization_code",
-        })
+    resp = await _get_http_client().post(GOOGLE_TOKEN_URL, data={
+        "code": code,
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "redirect_uri": redirect_uri,
+        "grant_type": "authorization_code",
+    }, timeout=HTTP_TIMEOUT_S)
     if resp.status_code != 200:
         raise RuntimeError(f"Google token exchange failed ({resp.status_code}): {resp.text[:300]}")
     data = resp.json()
@@ -116,13 +129,12 @@ async def _refresh_access_token(refresh_token: str) -> tuple[str, str]:
     invalid_grant (revoked/expired consent) so callers can tell the user to
     reconnect instead of retrying forever."""
     client_id, client_secret = _client_config()
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_S) as client:
-        resp = await client.post(GOOGLE_TOKEN_URL, data={
-            "refresh_token": refresh_token,
-            "client_id": client_id,
-            "client_secret": client_secret,
-            "grant_type": "refresh_token",
-        })
+    resp = await _get_http_client().post(GOOGLE_TOKEN_URL, data={
+        "refresh_token": refresh_token,
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "grant_type": "refresh_token",
+    }, timeout=HTTP_TIMEOUT_S)
     if resp.status_code != 200:
         body = resp.text[:300]
         if "invalid_grant" in body:
@@ -165,20 +177,26 @@ async def get_valid_access_token(user_id: str) -> tuple[str, str]:
 
 async def fetch_busy_intervals(
     user_id: str, time_min: datetime, time_max: datetime,
+    token: tuple[str, str] | None = None,
 ) -> list[tuple[datetime, datetime]]:
     """Free-busy lookup on the user's connected calendar. Input datetimes must
-    be timezone-aware; returned intervals are timezone-aware UTC."""
-    access_token, calendar_id = await get_valid_access_token(user_id)
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_S) as client:
-        resp = await client.post(
-            f"{CALENDAR_API}/freeBusy",
-            headers={"Authorization": f"Bearer {access_token}"},
-            json={
-                "timeMin": time_min.astimezone(timezone.utc).isoformat(),
-                "timeMax": time_max.astimezone(timezone.utc).isoformat(),
-                "items": [{"id": calendar_id}],
-            },
-        )
+    be timezone-aware; returned intervals are timezone-aware UTC.
+
+    `token`, when given, is a (access_token, calendar_id) pair already
+    fetched by the caller via get_valid_access_token - skips re-fetching
+    (and possibly re-refreshing) the same token a booking/reschedule turn
+    already validated a moment earlier for its other Calendar call."""
+    access_token, calendar_id = token or await get_valid_access_token(user_id)
+    resp = await _get_http_client().post(
+        f"{CALENDAR_API}/freeBusy",
+        headers={"Authorization": f"Bearer {access_token}"},
+        json={
+            "timeMin": time_min.astimezone(timezone.utc).isoformat(),
+            "timeMax": time_max.astimezone(timezone.utc).isoformat(),
+            "items": [{"id": calendar_id}],
+        },
+        timeout=HTTP_TIMEOUT_S,
+    )
     if resp.status_code != 200:
         raise RuntimeError(f"Google freeBusy failed ({resp.status_code}): {resp.text[:300]}")
     data = resp.json()
@@ -202,11 +220,15 @@ async def create_calendar_event(
     description: str,
     attendee_email: str | None,
     timezone_name: str,
+    token: tuple[str, str] | None = None,
 ) -> dict:
     """Create the event (with a Google Meet link) and return Google's event
-    resource. sendUpdates=all makes Google email the invite to the attendee."""
+    resource. sendUpdates=all makes Google email the invite to the attendee.
+
+    `token`: see fetch_busy_intervals - pass the pair already fetched for
+    this turn's availability check instead of re-fetching it here."""
     import uuid
-    access_token, calendar_id = await get_valid_access_token(user_id)
+    access_token, calendar_id = token or await get_valid_access_token(user_id)
     body: dict = {
         "summary": summary,
         "description": description,
@@ -221,13 +243,13 @@ async def create_calendar_event(
     }
     if attendee_email:
         body["attendees"] = [{"email": attendee_email}]
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_S) as client:
-        resp = await client.post(
-            f"{CALENDAR_API}/calendars/{calendar_id}/events",
-            headers={"Authorization": f"Bearer {access_token}"},
-            params={"conferenceDataVersion": 1, "sendUpdates": "all"},
-            json=body,
-        )
+    resp = await _get_http_client().post(
+        f"{CALENDAR_API}/calendars/{calendar_id}/events",
+        headers={"Authorization": f"Bearer {access_token}"},
+        params={"conferenceDataVersion": 1, "sendUpdates": "all"},
+        json=body,
+        timeout=HTTP_TIMEOUT_S,
+    )
     if resp.status_code not in (200, 201):
         raise RuntimeError(f"Google event insert failed ({resp.status_code}): {resp.text[:300]}")
     return resp.json()
@@ -238,32 +260,36 @@ async def delete_calendar_event(user_id: str, event_id: str) -> None:
     cancellation to attendees. An already-deleted event (404/410) is treated
     as success - the caller's goal state is 'event gone' either way."""
     access_token, calendar_id = await get_valid_access_token(user_id)
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_S) as client:
-        resp = await client.delete(
-            f"{CALENDAR_API}/calendars/{calendar_id}/events/{event_id}",
-            headers={"Authorization": f"Bearer {access_token}"},
-            params={"sendUpdates": "all"},
-        )
+    resp = await _get_http_client().delete(
+        f"{CALENDAR_API}/calendars/{calendar_id}/events/{event_id}",
+        headers={"Authorization": f"Bearer {access_token}"},
+        params={"sendUpdates": "all"},
+        timeout=HTTP_TIMEOUT_S,
+    )
     if resp.status_code not in (200, 204, 404, 410):
         raise RuntimeError(f"Google event delete failed ({resp.status_code}): {resp.text[:300]}")
 
 
 async def update_calendar_event_time(
     user_id: str, event_id: str, start: datetime, end: datetime, timezone_name: str,
+    token: tuple[str, str] | None = None,
 ) -> dict:
     """Move an existing event to a new start/end. sendUpdates=all emails the
-    updated invite to attendees."""
-    access_token, calendar_id = await get_valid_access_token(user_id)
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_S) as client:
-        resp = await client.patch(
-            f"{CALENDAR_API}/calendars/{calendar_id}/events/{event_id}",
-            headers={"Authorization": f"Bearer {access_token}"},
-            params={"sendUpdates": "all"},
-            json={
-                "start": {"dateTime": start.isoformat(), "timeZone": timezone_name},
-                "end": {"dateTime": end.isoformat(), "timeZone": timezone_name},
-            },
-        )
+    updated invite to attendees.
+
+    `token`: see fetch_busy_intervals - pass the pair already fetched for
+    this turn's availability check instead of re-fetching it here."""
+    access_token, calendar_id = token or await get_valid_access_token(user_id)
+    resp = await _get_http_client().patch(
+        f"{CALENDAR_API}/calendars/{calendar_id}/events/{event_id}",
+        headers={"Authorization": f"Bearer {access_token}"},
+        params={"sendUpdates": "all"},
+        json={
+            "start": {"dateTime": start.isoformat(), "timeZone": timezone_name},
+            "end": {"dateTime": end.isoformat(), "timeZone": timezone_name},
+        },
+        timeout=HTTP_TIMEOUT_S,
+    )
     if resp.status_code != 200:
         raise RuntimeError(f"Google event update failed ({resp.status_code}): {resp.text[:300]}")
     return resp.json()
