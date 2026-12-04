@@ -99,6 +99,10 @@ class StreamingWhisperTranscriber:
         """Whisper is batch-only - no partial transcript exists before finish()."""
         return None
 
+    def has_speech_final(self) -> bool:
+        """Whisper has no native end-of-turn signal - always False."""
+        return False
+
 
 async def transcribe_wav_whisper(wav_bytes: bytes) -> str | None:
     """Batch-transcribe a WAV file - Azure OpenAI (gpt-4o-transcribe) first,

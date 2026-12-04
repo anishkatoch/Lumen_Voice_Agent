@@ -1,6 +1,6 @@
 import asyncio
 from deepgram import DeepgramClient, PrerecordedOptions, LiveOptions, LiveTranscriptionEvents
-from app.core.config import DEEPGRAM_API_KEY, STT_MODEL, STT_LANGUAGE, STT_TIMEOUT
+from app.core.config import DEEPGRAM_API_KEY, STT_MODEL, STT_LANGUAGE, STT_TIMEOUT, DEEPGRAM_ENDPOINTING_MS
 
 
 class StreamingTranscriber:
@@ -16,6 +16,10 @@ class StreamingTranscriber:
         self._connected = False
         self._transcript = ""
         self._last_partial = ""
+        # Deepgram's own ASR-integrated end-of-turn signal (speech_final on a
+        # Transcript result, enabled by passing endpointing= below) - tracked
+        # alongside the plain-silence VAD so a caller can compare the two.
+        self._speech_final = False
         self._done = asyncio.Event()
         # Set on every final (is_final) result - finish() waits on this after
         # sending Finalize instead of on the SDK's connection teardown, which
@@ -34,6 +38,7 @@ class StreamingTranscriber:
             smart_format=True,
             punctuate=True,
             interim_results=True,
+            endpointing=DEEPGRAM_ENDPOINTING_MS,
             encoding="linear16",
             sample_rate=16000,
             channels=1,
@@ -46,6 +51,8 @@ class StreamingTranscriber:
             # and finish() must not sit out its whole timeout waiting on it.
             if getattr(result, "is_final", False):
                 self._final_event.set()
+            if getattr(result, "speech_final", False):
+                self._speech_final = True
             alt = result.channel.alternatives[0]
             if not alt.transcript:
                 return
@@ -145,6 +152,12 @@ class StreamingTranscriber:
         (interim or final), without waiting for `finish()`. Returns None if
         nothing has been recognized yet."""
         return self._last_partial or None
+
+    def has_speech_final(self) -> bool:
+        """True once Deepgram itself has marked a transcript result
+        speech_final - its own ASR-integrated end-of-turn call, as opposed
+        to the plain audio-silence count the VAD loop tracks separately."""
+        return self._speech_final
 
 
 def get_streaming_transcriber():

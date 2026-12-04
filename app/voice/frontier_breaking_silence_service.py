@@ -209,6 +209,10 @@ class FrontierStreamingTranscriber:
         (interim or final), without waiting for finish()."""
         return self._last_partial or None
 
+    def has_speech_final(self) -> bool:
+        """No native end-of-turn signal from this provider - always False."""
+        return False
+
 
 async def transcribe_wav_frontier(wav_bytes: bytes) -> str | None:
     """Batch-transcribe a full WAV buffer - used by transcribe_audio_smart()

@@ -95,6 +95,12 @@ VAD_SILERO_MAX           = float(cfg("vad", "silero_threshold_max",  default=0.8
 
 TURN_HEURISTIC_ENABLED        = bool(cfg("vad", "turn_heuristic_enabled", default=True))
 
+# Silence (ms) Deepgram must see before it marks a transcript result
+# speech_final=True - its own ASR-integrated end-of-turn signal, exposed by
+# StreamingTranscriber.has_speech_final() alongside the existing VAD silence
+# count. Nothing reads has_speech_final() yet, so this is additive only.
+DEEPGRAM_ENDPOINTING_MS       = int(cfg("vad", "deepgram_endpointing_ms", default=300))
+
 LLM_MODEL               = cfg("llm", "model", default="gpt-4o")
 LLM_TIMEOUT             = int(cfg("llm", "timeout_seconds", default=10))
 LLM_MAX_TOKENS          = int(cfg("llm", "max_tokens", default=500))

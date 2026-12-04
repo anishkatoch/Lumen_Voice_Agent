@@ -8,8 +8,15 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from app.auth.dependencies import decode_supabase_token
 from app.core.config import (
     VAD_SENSITIVITY, VAD_BARGE_IN_SENSITIVITY, VAD_SILENCE_LIMIT, VAD_MIN_SPEECH,
-    MEMORY_UPDATE_EVERY,
+    MEMORY_UPDATE_EVERY, TURN_HEURISTIC_ENABLED,
 )
+from app.voice.turn_heuristics import sounds_unfinished
+
+# Phone pipelines (telephony_twilio.py / telephony_plivo.py) already grant a
+# short extension instead of cutting a caller off mid-thought - see
+# app/voice/turn_heuristics.py. Same idea here, expressed in VAD_SILENCE_LIMIT
+# units since browser audio chunk duration isn't a fixed 20ms like Twilio's.
+TURN_HEURISTIC_MAX_EXTENSIONS = 1
 
 router = APIRouter(tags=["voice:websocket"])
 
@@ -249,6 +256,7 @@ async def websocket_endpoint(websocket: WebSocket, token: str):
     speech_buffer: list[bytes] = []
     silence_chunks = 0
     speech_chunks = 0
+    _turn_extensions_used = 0  # how many times the heuristic has already extended this utterance's wait
     sample_rate = 16000
     _dg_stream: StreamingTranscriber | None = None
     _ws_failure_reason: str | None = None  # set on genuine errors, surfaced in Call Analytics
@@ -277,6 +285,7 @@ async def websocket_endpoint(websocket: WebSocket, token: str):
                         speech_buffer.append(audio_bytes)
                         silence_chunks = 0
                         speech_chunks = 1
+                        _turn_extensions_used = 0
                     continue
 
                 if session.state == AgentState.PROCESSING:
@@ -310,7 +319,19 @@ async def websocket_endpoint(websocket: WebSocket, token: str):
                             if _dg_stream:
                                 await _dg_stream.send(audio_bytes)
 
-                            if silence_chunks >= VAD_SILENCE_LIMIT:
+                            # Silence alone doesn't know if the user finished a thought
+                            # or just paused mid-sentence - each used extension pushes
+                            # the required silence further out instead of cutting them
+                            # off. Same heuristic already used by telephony_twilio.py /
+                            # telephony_plivo.py, see app/voice/turn_heuristics.py.
+                            required_silence = VAD_SILENCE_LIMIT * (1 + _turn_extensions_used)
+                            if silence_chunks >= required_silence:
+                                if (TURN_HEURISTIC_ENABLED
+                                        and _turn_extensions_used < TURN_HEURISTIC_MAX_EXTENSIONS
+                                        and _dg_stream and sounds_unfinished(_dg_stream.get_last_partial())):
+                                    _turn_extensions_used += 1
+                                    continue
+
                                 print(f"[VAD] Utterance end - speech={speech_chunks} chunks")
                                 if speech_chunks >= VAD_MIN_SPEECH:
                                     trimmed = speech_buffer[:speech_chunks + 1]
@@ -329,6 +350,7 @@ async def websocket_endpoint(websocket: WebSocket, token: str):
                                 speech_buffer.clear()
                                 silence_chunks = 0
                                 speech_chunks = 0
+                                _turn_extensions_used = 0
 
             elif "text" in data and data["text"]:
                 try:
@@ -674,6 +696,10 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
     _realtime_active = await asyncio.to_thread(get_admin_config, "voice_pipeline") == "realtime"
     FILLER_PHRASES_ENABLED = (await asyncio.to_thread(get_admin_config, "filler_phrases_enabled")) != "false"
     FAST_REPLY_ENABLED = (await asyncio.to_thread(get_admin_config, "fast_reply_enabled")) != "false"
+    # Re-read live (like the two above) so the admin's existing phone-call
+    # kill switch also takes effect here without a redeploy - same flag,
+    # see app/routers/telephony_twilio.py and app/voice/turn_heuristics.py.
+    TURN_HEURISTIC_ENABLED = (await asyncio.to_thread(get_admin_config, "turn_heuristic_enabled")) != "false"
 
     async def _execute_webhook(fn: dict, args: dict) -> str:
         """Call the configured webhook and return its response as a JSON string.
@@ -836,6 +862,16 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
             if not transcript_override:
                 await manager.send_json(websocket, {"type": "transcript", "text": transcript})
 
+            # Text-chat turns (agent test dock "chat" mode) never play audio -
+            # the frontend receives and silently discards it (see
+            # useVoiceAgent.ts). Synthesizing it anyway was pure wasted
+            # latency: every sentence paid a real ElevenLabs round trip, and
+            # the chat input stayed disabled until that unheard audio
+            # finished. Skip the TTS network calls entirely for these turns;
+            # the audio_end/state handshake below still fires normally so
+            # turn-taking stays correct.
+            is_text_only = transcript_override is not None
+
             from app.voice.llm_service import (
                 build_system_prompt, build_openai_tool,
                 detect_tool_call_stream, stream_tool_result_response,
@@ -849,10 +885,11 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                 session.speaking_started_at = time.time()
                 session.barge_in_armed = False
                 await manager.send_json(websocket, {"type": "state", "state": "SPEAKING"})
-                async for chunk in text_to_speech_stream(text):
-                    if session.state != AgentState.SPEAKING:
-                        break
-                    await manager.send_bytes(websocket, chunk)
+                if not is_text_only:
+                    async for chunk in text_to_speech_stream(text):
+                        if session.state != AgentState.SPEAKING:
+                            break
+                        await manager.send_bytes(websocket, chunk)
                 if session.state == AgentState.SPEAKING:
                     await manager.send_json(websocket, {"type": "sentence_end"})
 
@@ -909,17 +946,25 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
             # doc_ids (ad hoc "test with these documents" docs attached to
             # just this browser session, no phone equivalent) still fetch
             # eagerly - a tester explicitly attached them for this session.
+            # Same rule as the agent's own KB tool though (get_eligible_kb_
+            # documents): attaching documents alone isn't enough - kb_
+            # instructions must actually say when to use them, otherwise this
+            # was injecting KB content into every single turn (including
+            # meeting-booking turns with nothing to do with any document)
+            # just because a document happened to be attached (found live
+            # 2026-12-04).
+            has_eager_kb = bool(doc_ids) and bool((agent_kb_instructions or "").strip())
             gather_tasks = [asyncio.to_thread(get_session_messages, conversation_id)]
-            if doc_ids:
+            if has_eager_kb:
                 gather_tasks.append(asyncio.to_thread(retrieve_user_kb_context, transcript, doc_ids))
             gather_results = await asyncio.gather(*gather_tasks)
             session_history = gather_results[0]
-            user_kb_chunks = gather_results[1] if doc_ids else []
+            user_kb_chunks = gather_results[1] if has_eager_kb else []
             asyncio.create_task(asyncio.to_thread(save_message, conversation_id, user_id, "user", transcript))
 
             rag_context = format_user_kb_context(user_kb_chunks)
             long_term_memory = _memory_cache["summary"]
-            print(f"[Agent Pipeline] History: {time.time()-t1:.2f}s, kb_tool={bool(_kb_documents)}, doc_ids={len(doc_ids)}")
+            print(f"[Agent Pipeline] History: {time.time()-t1:.2f}s, kb_tool={bool(_kb_documents)}, doc_ids={len(doc_ids)}, eager_kb={has_eager_kb}")
 
             session.state = AgentState.SPEAKING
             session.speaking_started_at = time.time()
@@ -933,7 +978,7 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                 # eligible KB docs are handled by the unconditional fold into
                 # agent_system_prompt above (kb_instructions) plus the
                 # on-demand search_knowledge_base tool, not here.
-                has_kb=bool(doc_ids),
+                has_kb=has_eager_kb,
             )
             conv_messages = list(session_history) + [{"role": "user", "content": transcript}]
 
@@ -950,15 +995,16 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                             _cancel_retrieval_filler()
                             first = False
                         full_reply_parts.append(sentence)
-                        t_tts = time.time()
-                        n = 0
-                        async for chunk in text_to_speech_stream(sentence):
-                            if session.state != AgentState.SPEAKING:
-                                break
-                            if n == 0:
-                                print(f"[Agent Pipeline] TTS first chunk: {time.time()-t_tts:.2f}s")
-                            n += 1
-                            await manager.send_bytes(websocket, chunk)
+                        if not is_text_only:
+                            t_tts = time.time()
+                            n = 0
+                            async for chunk in text_to_speech_stream(sentence):
+                                if session.state != AgentState.SPEAKING:
+                                    break
+                                if n == 0:
+                                    print(f"[Agent Pipeline] TTS first chunk: {time.time()-t_tts:.2f}s")
+                                n += 1
+                                await manager.send_bytes(websocket, chunk)
                         if session.state == AgentState.SPEAKING:
                             await manager.send_json(websocket, {"type": "sentence_end"})
                 except asyncio.CancelledError:
@@ -1137,6 +1183,7 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
     speech_buffer: list[bytes] = []
     silence_chunks = 0
     speech_chunks = 0
+    _turn_extensions_used = 0  # how many times the heuristic has already extended this utterance's wait
     sample_rate = 16000
     _dg_stream: StreamingTranscriber | None = None
     _ws_failure_reason: str | None = None  # set on genuine errors, surfaced in Call Analytics
@@ -1161,6 +1208,7 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                         speech_buffer.append(audio_bytes)
                         silence_chunks = 0
                         speech_chunks = 1
+                        _turn_extensions_used = 0
                     continue
 
                 if session.state == AgentState.PROCESSING:
@@ -1189,7 +1237,16 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                             speech_buffer.append(audio_bytes)
                             if _dg_stream:
                                 await _dg_stream.send(audio_bytes)
-                            if silence_chunks >= VAD_SILENCE_LIMIT:
+                            # See the matching comment in websocket_endpoint above -
+                            # same extension heuristic, same telephony parity goal.
+                            required_silence = VAD_SILENCE_LIMIT * (1 + _turn_extensions_used)
+                            if silence_chunks >= required_silence:
+                                if (TURN_HEURISTIC_ENABLED
+                                        and _turn_extensions_used < TURN_HEURISTIC_MAX_EXTENSIONS
+                                        and _dg_stream and sounds_unfinished(_dg_stream.get_last_partial())):
+                                    _turn_extensions_used += 1
+                                    continue
+
                                 if speech_chunks >= VAD_MIN_SPEECH:
                                     trimmed = speech_buffer[:speech_chunks + 1]
                                     full_audio = b"".join(trimmed)
@@ -1205,6 +1262,7 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                                 speech_buffer.clear()
                                 silence_chunks = 0
                                 speech_chunks = 0
+                                _turn_extensions_used = 0
 
             elif "text" in data and data["text"]:
                 try:
