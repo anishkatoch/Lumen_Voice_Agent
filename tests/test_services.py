@@ -344,16 +344,23 @@ def test_ten_vad_no_speech_below_threshold():
 
 
 def test_ten_vad_higher_sensitivity_lowers_threshold():
-    """sensitivity=1.0 must use a threshold low enough that a moderate
-    probability (0.3) still counts as speech - same inverse mapping as
-    Silero's in vad_service.py."""
+    """Same inverse mapping as Silero's in vad_service.py: sensitivity=1.0
+    must use a lower threshold than sensitivity=0.0 for the same probability.
+    0.75 is a realistic mid-range probability - measured live on real call
+    audio with the persistent per-call handler, settled silence sat at
+    ~0.47-0.63 and real speech at ~0.57-0.94 (see config.yaml's
+    ten_threshold_min/max comment), so this falls on the speech side of a
+    high-sensitivity threshold and the silence side of a low-sensitivity
+    one."""
     mock_handler = MagicMock()
-    mock_handler.process.return_value = (0.3, 1)
+    mock_handler.process.return_value = (0.75, 1)
 
     from app.voice.ten_vad_service import _detect_speech_sync
-    result = _detect_speech_sync(b"\x00\x01" * 512, sensitivity=1.0, handler=mock_handler)
+    easiest = _detect_speech_sync(b"\x00\x01" * 512, sensitivity=1.0, handler=mock_handler)
+    hardest = _detect_speech_sync(b"\x00\x01" * 512, sensitivity=0.0, handler=mock_handler)
 
-    assert result is True
+    assert easiest is True
+    assert hardest is False
 
 
 def test_ten_vad_falls_back_to_rms_when_handler_unavailable():

@@ -49,9 +49,18 @@ vad:
   silero_threshold_max:  0.80   # threshold when sensitivity = 0.0 (hardest trigger)
 
   # TEN VAD threshold range - same formula, selected via the admin panel's
-  # "VAD engine" setting (vad_provider, default "silero"), not here.
-  ten_threshold_min:     0.20   # threshold when sensitivity = 1.0 (easiest trigger)
-  ten_threshold_max:     0.80   # threshold when sensitivity = 0.0 (hardest trigger)
+  # "VAD engine" setting (vad_provider, default "silero"), not here. TEN
+  # VAD's own probability scale runs higher than Silero's for the same
+  # audio - measured live on real call audio (persistent per-call handler,
+  # not a fresh one - see app/voice/ten_vad_service.py): settled silence
+  # sat at ~0.47-0.63, real speech at ~0.57-0.94, so Silero's 0.20-0.80
+  # range would have left silence almost always above threshold. min=0.70
+  # clears the observed silence ceiling (0.631) even at max sensitivity
+  # (1.0, where threshold = min exactly) - re-measure and adjust if a
+  # deployment's background noise differs or real speech starts getting
+  # missed instead.
+  ten_threshold_min:     0.70   # threshold when sensitivity = 1.0 (easiest trigger)
+  ten_threshold_max:     0.95   # threshold when sensitivity = 0.0 (hardest trigger)
 
   # Text-only "did they actually finish?" check on top of silence timing -
   # looks at the live partial transcript for trailing fillers/conjunctions

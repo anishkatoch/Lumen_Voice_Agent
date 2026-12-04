@@ -92,8 +92,8 @@ VAD_SILENCE_LIMIT        = int(cfg("vad",   "silence_limit_chunks",  default=4))
 VAD_MIN_SPEECH           = int(cfg("vad",   "min_speech_chunks",     default=2))
 VAD_SILERO_MIN           = float(cfg("vad", "silero_threshold_min",  default=0.20))
 VAD_SILERO_MAX           = float(cfg("vad", "silero_threshold_max",  default=0.80))
-VAD_TEN_MIN              = float(cfg("vad", "ten_threshold_min",     default=0.20))
-VAD_TEN_MAX              = float(cfg("vad", "ten_threshold_max",     default=0.80))
+VAD_TEN_MIN              = float(cfg("vad", "ten_threshold_min",     default=0.70))
+VAD_TEN_MAX              = float(cfg("vad", "ten_threshold_max",     default=0.95))
 
 TURN_HEURISTIC_ENABLED        = bool(cfg("vad", "turn_heuristic_enabled", default=True))
 
