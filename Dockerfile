@@ -36,6 +36,12 @@ WORKDIR /app
 # block-buffering when stdout isn't a TTY, which Docker's log capture isn't).
 ENV PYTHONUNBUFFERED=1
 
+# TEN VAD's native .so (app/voice/ten_vad_service.py) needs libc++ at
+# runtime - python:3.11-slim doesn't ship it, so TenVad(...) throws on every
+# call without this and the service silently falls back to RMS detection.
+RUN apt-get update && apt-get install -y --no-install-recommends libc++1 \
+    && rm -rf /var/lib/apt/lists/*
+
 # Copy Python dependency files
 COPY pyproject.toml uv.lock ./
 
