@@ -289,6 +289,112 @@ def test_build_wav_bytes_odd_length():
     assert wav[:4] == b"RIFF"
 
 
+async def test_detect_speech_dispatches_to_silero_by_default(mocker):
+    mocker.patch("app.admin.admin_config_service.get", return_value="silero")
+    mock_silero = mocker.patch("app.voice.vad_service._detect_speech_sync", return_value=True)
+
+    from app.voice.vad_service import detect_speech
+    result = await detect_speech(b"\x00\x00" * 512, 0.5)
+
+    assert result is True
+    mock_silero.assert_called_once()
+
+
+async def test_detect_speech_dispatches_to_ten_when_configured(mocker):
+    mocker.patch("app.admin.admin_config_service.get", return_value="ten")
+    mock_ten_detect = mocker.patch(
+        "app.voice.ten_vad_service.detect_speech", new=AsyncMock(return_value=True)
+    )
+    mock_silero = mocker.patch("app.voice.vad_service._detect_speech_sync")
+
+    from app.voice.vad_service import detect_speech
+    result = await detect_speech(b"\x00\x00" * 512, 0.7)
+
+    assert result is True
+    mock_ten_detect.assert_awaited_once_with(b"\x00\x00" * 512, 0.7)
+    mock_silero.assert_not_called()
+
+
+# ── ten_vad_service ──────────────────────────────────────────────────────
+
+def test_ten_vad_detects_speech_above_threshold(mocker):
+    mock_vad_instance = MagicMock()
+    mock_vad_instance.process.return_value = (0.9, 1)
+    mock_ten_vad_cls = mocker.patch("ten_vad.TenVad", return_value=mock_vad_instance)
+
+    from app.voice.ten_vad_service import _detect_speech_sync
+    result = _detect_speech_sync(b"\x00\x01" * 512, sensitivity=0.5)
+
+    assert result is True
+    mock_ten_vad_cls.assert_called_once()
+
+
+def test_ten_vad_no_speech_below_threshold(mocker):
+    mock_vad_instance = MagicMock()
+    mock_vad_instance.process.return_value = (0.1, 0)
+    mocker.patch("ten_vad.TenVad", return_value=mock_vad_instance)
+
+    from app.voice.ten_vad_service import _detect_speech_sync
+    result = _detect_speech_sync(b"\x00\x00" * 512, sensitivity=0.5)
+
+    assert result is False
+
+
+def test_ten_vad_higher_sensitivity_lowers_threshold(mocker):
+    """sensitivity=1.0 must use a threshold low enough that a moderate
+    probability (0.3) still counts as speech - same inverse mapping as
+    Silero's in vad_service.py."""
+    mock_vad_instance = MagicMock()
+    mock_vad_instance.process.return_value = (0.3, 1)
+    mocker.patch("ten_vad.TenVad", return_value=mock_vad_instance)
+
+    from app.voice.ten_vad_service import _detect_speech_sync
+    result = _detect_speech_sync(b"\x00\x01" * 512, sensitivity=1.0)
+
+    assert result is True
+
+
+def test_ten_vad_falls_back_to_rms_on_library_error(mocker):
+    """Missing libc++1 (or any other native-library failure) must degrade to
+    RMS energy detection instead of raising - same resilience contract as
+    Silero's fallback in vad_service.py, so a broken host never breaks calls."""
+    mocker.patch("ten_vad.TenVad", side_effect=OSError("libc++.so.1: cannot open shared object file"))
+
+    from app.voice.ten_vad_service import _detect_speech_sync
+    loud = b"\x00\x7f" * 512   # large amplitude samples
+    quiet = b"\x00\x00" * 512
+
+    assert _detect_speech_sync(loud, sensitivity=0.5) is True
+    assert _detect_speech_sync(quiet, sensitivity=0.5) is False
+
+
+def test_ten_vad_pads_short_audio_instead_of_skipping(mocker):
+    """Mirrors Silero's handling of a buffer shorter than one model window -
+    pad up to HOP_SIZE rather than silently skipping the model call (which
+    would always yield prob=0.0)."""
+    mock_vad_instance = MagicMock()
+    mock_vad_instance.process.return_value = (0.9, 1)
+    mocker.patch("ten_vad.TenVad", return_value=mock_vad_instance)
+
+    from app.voice.ten_vad_service import _detect_speech_sync, HOP_SIZE
+    short_audio = b"\x00\x01" * 10   # far fewer than HOP_SIZE samples
+
+    result = _detect_speech_sync(short_audio, sensitivity=0.5)
+
+    assert result is True
+    call_arg = mock_vad_instance.process.call_args.args[0]
+    assert len(call_arg) == HOP_SIZE
+
+
+async def test_ten_vad_async_wrapper_runs_without_blocking(mocker):
+    mocker.patch("app.voice.ten_vad_service._detect_speech_sync", return_value=True)
+
+    from app.voice.ten_vad_service import detect_speech
+    result = await detect_speech(b"\x00\x00" * 512, 0.5)
+
+    assert result is True
+
+
 # ── md_extractor ──────────────────────────────────────────────────────
 
 def test_extract_chunks_with_headings():

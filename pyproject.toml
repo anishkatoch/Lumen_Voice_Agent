@@ -21,6 +21,7 @@ dependencies = [
     "python-multipart==0.0.12",
     "aiofiles>=23.0",  # required by FastAPI StaticFiles
     "torch>=2.0.0",
+    "ten-vad>=1.0.6",
     "pyyaml>=6.0",
     "sqlalchemy>=2.0",
     "alembic>=1.13",

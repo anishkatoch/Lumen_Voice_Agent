@@ -81,7 +81,13 @@ def _detect_speech_sync(audio_bytes: bytes, sensitivity: float = 0.5) -> bool:
 
 
 async def detect_speech(audio_bytes: bytes, sensitivity: float = 0.5) -> bool:
-    """Async wrapper - runs in threadpool so it never blocks the event loop."""
+    """Async wrapper - runs in threadpool so it never blocks the event loop.
+    Dispatches to whichever VAD backend the admin config picks ("silero" the
+    default, or "ten" for TEN VAD - see app/voice/ten_vad_service.py)."""
+    from app.admin.admin_config_service import get as get_admin_config
+    if get_admin_config("vad_provider") == "ten":
+        from app.voice.ten_vad_service import detect_speech as ten_detect_speech
+        return await ten_detect_speech(audio_bytes, sensitivity)
     loop = asyncio.get_event_loop()
     return await loop.run_in_executor(None, _detect_speech_sync, audio_bytes, sensitivity)
 

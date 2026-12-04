@@ -76,6 +76,12 @@ DEFAULTS: dict[str, str] = {
     # every agent, existing and future, if a fast reply ever fires on
     # something it shouldn't have.
     "fast_reply_enabled": "true",
+    # Which voice activity detector decides speech vs. silence on every call
+    # (browser and phone). silero is the default; ten switches to TEN VAD
+    # (app/voice/ten_vad_service.py) - lower latency on end-of-speech, but
+    # needs the system package libc++1 on the host or it silently falls back
+    # to RMS energy detection (see that module's exception handling).
+    "vad_provider": "silero",   # silero | ten
 }
 
 

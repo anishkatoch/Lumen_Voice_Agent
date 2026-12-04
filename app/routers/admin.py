@@ -73,6 +73,7 @@ async def update_admin_config(request: Request, current_user: dict = Depends(get
         "stt_model", "tts_elevenlabs_model_id", "azure_speech_voice", "realtime_model",
         "call_retry_interval_minutes", "call_retry_max_attempts",
         "turn_heuristic_enabled", "filler_phrases_enabled", "end_call_tool_enabled", "fast_reply_enabled",
+        "vad_provider",
     }
     updates = {k: str(v) for k, v in body.items() if k in ALLOWED}
     if not updates:
@@ -139,6 +140,7 @@ async def admin_system_status(current_user: dict = Depends(get_current_user)):
             "tts": "openai_tts" if cfg.get("voice_pipeline") == "openai_classic" else cfg.get("tts_provider"),
             "llm": effective_llm,
             "realtime_voice": cfg.get("realtime_voice"),
+            "vad": cfg.get("vad_provider", "silero"),
         },
     }
 

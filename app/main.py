@@ -53,15 +53,18 @@ async def _prewarm():
             print(f"[Prewarm] ElevenLabs failed: {e}")
 
     async def _warm_vad():
-        # Silero loads via torch.hub on the first detect_speech call - without
-        # this the first caller's first frames pay the model load (hundreds of
-        # ms) inside the live media loop.
+        # Whichever backend the admin config picks (Silero via torch.hub, or
+        # TEN VAD) loads its model/library on first use - without this the
+        # first caller's first frames pay that load (hundreds of ms) inside
+        # the live media loop.
         try:
+            from app.admin.admin_config_service import get as get_admin_config
             from app.voice.vad_service import detect_speech
+            provider = get_admin_config("vad_provider")
             await detect_speech(b"\x00\x00" * 512, 0.5)
-            print("[Prewarm] Silero VAD OK")
+            print(f"[Prewarm] VAD OK ({provider})")
         except Exception as e:
-            print(f"[Prewarm] Silero VAD failed: {e}")
+            print(f"[Prewarm] VAD failed: {e}")
 
     async def _warm_deepgram():
         # Without this, the FIRST live StreamingTranscriber connection in a fresh

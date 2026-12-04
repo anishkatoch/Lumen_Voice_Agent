@@ -198,3 +198,31 @@ class TestAzureDeploymentOverride:
 
         assert chain == [(client, "groq", "llama-3.1-70b")]
         mock_get_config.assert_not_called()
+
+
+# ── vad_provider: admin-selectable VAD backend (Silero vs. TEN VAD) ────────
+
+class TestVadProviderConfig:
+    def test_defaults_to_silero(self):
+        from app.admin.admin_config_service import DEFAULTS
+        assert DEFAULTS["vad_provider"] == "silero"
+
+    async def test_put_accepts_vad_provider(self, client, mocker):
+        mock_save = mocker.patch("app.admin.admin_config_service.save")
+        mocker.patch("app.admin.admin_config_service.get_all", return_value={"ok": True})
+
+        resp = await client.put("/api/admin/config", headers=_admin_auth(), json={"vad_provider": "ten"})
+
+        assert resp.status_code == 200
+        assert mock_save.call_args.args[0]["vad_provider"] == "ten"
+
+    async def test_status_reports_active_vad_provider(self, client, mocker):
+        mocker.patch("app.admin.admin_config_service.get_all", return_value={
+            "voice_pipeline": "cascade", "stt_provider": "deepgram", "tts_provider": "elevenlabs",
+            "llm_provider": "openai", "llm_model": "gpt-4o-mini", "vad_provider": "ten",
+        })
+
+        resp = await client.get("/api/admin/status", headers=_admin_auth())
+
+        assert resp.status_code == 200
+        assert resp.json()["active_pipeline"]["vad"] == "ten"

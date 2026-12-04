@@ -61,6 +61,7 @@ interface AdminConfig {
   filler_phrases_enabled: string;
   end_call_tool_enabled: string;
   fast_reply_enabled: string;
+  vad_provider: string;
 }
 
 interface TurnHeuristicWords {
@@ -96,6 +97,7 @@ interface SystemStatus {
     stt: string; tts: string;
     llm: { provider: string; model: string; note: string | null };
     realtime_voice: string;
+    vad: string;
   };
 }
 
@@ -613,6 +615,24 @@ function ProvidersTab({ config, status, onSave }: {
         )}
       </Section>
 
+      <Section title="Voice activity detection (VAD)">
+        <Notice>
+          Decides whether incoming audio is speech or silence - on every browser and phone call,
+          for both end-of-turn detection and barge-in. Silero is the long-running default. TEN VAD
+          is a lighter, lower-latency alternative that reacts faster when a caller stops talking;
+          it needs the system package <code style={{ fontFamily: "var(--font-mono)" }}>libc++1</code> on
+          the backend host - if that is missing it logs a warning and silently falls back to simple
+          energy (RMS) detection for every call, so switching here is always safe to try.
+        </Notice>
+        <div style={{ marginTop: 14 }}>
+          <RadioGroup label="VAD engine" value={local.vad_provider} onChange={set("vad_provider")}
+            options={[
+              { value: "silero", label: "Silero (default)" },
+              { value: "ten",    label: "TEN VAD (lower latency)" },
+            ]} />
+        </div>
+      </Section>
+
       <Section title="Language model (LLM)">
         <RadioGroup label="LLM provider" value={local.llm_provider} onChange={set("llm_provider")}
           options={[
@@ -1102,6 +1122,13 @@ function StatusTab() {
               <div className="meta">
                 <div className="name">Language model</div>
                 <div className="sub">{ap.llm.provider} · {ap.llm.model}</div>
+              </div>
+            </div>
+            <div className="status-row">
+              <span className="conn-dot on" />
+              <div className="meta">
+                <div className="name">Voice activity detection</div>
+                <div className="sub">{ap.vad === "ten" ? "TEN VAD" : "Silero"}</div>
               </div>
             </div>
           </div>

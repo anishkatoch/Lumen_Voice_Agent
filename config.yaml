@@ -48,6 +48,11 @@ vad:
   silero_threshold_min:  0.20   # threshold when sensitivity = 1.0 (easiest trigger)
   silero_threshold_max:  0.80   # threshold when sensitivity = 0.0 (hardest trigger)
 
+  # TEN VAD threshold range - same formula, selected via the admin panel's
+  # "VAD engine" setting (vad_provider, default "silero"), not here.
+  ten_threshold_min:     0.20   # threshold when sensitivity = 1.0 (easiest trigger)
+  ten_threshold_max:     0.80   # threshold when sensitivity = 0.0 (hardest trigger)
+
   # Text-only "did they actually finish?" check on top of silence timing -
   # looks at the live partial transcript for trailing fillers/conjunctions
   # ("and", "um", "I mean...") and gives the caller a bit more time instead
