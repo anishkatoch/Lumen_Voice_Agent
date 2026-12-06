@@ -417,3 +417,14 @@ The `?.` in `navigator.mediaDevices.addEventListener?.(...)` only guards the met
 **Fix:**
 Changed to `navigator.mediaDevices?.addEventListener?.(...)` (and the matching `removeEventListener` cleanup), guarding the property access itself.
 **Files:** `frontend/hooks/useVoiceAgent.ts`
+
+---
+
+## 30. Agent Test Dock Had No Way to Test by Typing — Only by Talking
+
+**Problem:**
+The in-console agent test dock could only be driven by voice, even though the backend already supported a `text_input` path with no UI for it — testers who wanted to type a message instead of talking had no way to.
+
+**Fix:**
+Added a text chat mode to the test dock, over the same existing `text_input` path. Chat mode skips the mic and mutes TTS playback while still running the identical prompt, function-calling, and knowledge base pipeline used by audio testing.
+**Files:** `frontend/app/agents/page.tsx`, `frontend/app/globals.css`, `frontend/hooks/useVoiceAgent.ts`, `frontend/hooks/useVoiceAgent.test.ts`

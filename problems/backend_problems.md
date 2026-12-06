@@ -1283,3 +1283,206 @@ Agents had no way to match how much they said to what was actually asked - a nar
 **Fix:**
 Added `smart_response_enabled` (on by default), which instructs the model to answer at the depth the question actually calls for, offer a relevant follow-up only when there's a natural one, and ask a short clarifying question instead of guessing on ambiguous requests. Added a per-agent toggle in the UI.
 **Files:** `app/telephony/shared.py`, `app/routers/websockets.py`, `app/agents/agent_repo.py`, `app/routers/agents.py`, `migrations/versions/0034_agent_smart_response.py`, `frontend/app/agents/page.tsx`, `frontend/lib/api.ts`
+
+---
+
+## 99. Breaking Silence Occasionally Handed a Status Placeholder to the LLM as if the Caller Had Spoken It
+
+**Problem:**
+Found live on real phone calls: on some turns the Frontier Breaking Silence STT server's `segment.text` came back as a placeholder/status string (e.g. `"Content is not available."`) when no real speech had actually been said, and that string was passed to the LLM as a genuine transcript.
+
+**Root Cause:**
+`FrontierStreamingTranscriber.finish()` only checked `if result:` (non-empty) before treating the server's text as a real transcript — identical class of gap to the Whisper prompt-echo guard already in `openai_whisper_service.py`, just unhandled for this STT backend.
+
+**Fix:**
+Added a known-junk string set (punctuation/case normalized) and `_looks_like_junk()`; a match is now treated as no-speech (`None`) instead of a real transcript.
+**Files:** `app/voice/frontier_breaking_silence_service.py`, `tests/test_frontier_breaking_silence.py`
+
+---
+
+## 100. Every Bare "Goodbye"/"Thanks"/Greeting Paid for a Full LLM Round Trip
+
+**Problem:**
+A caller just saying "thanks" or "bye" still went through the complete LLM pipeline — full completion call plus TTS — for a reply that didn't need any actual reasoning, adding needless latency to the most common, simplest turns on both phone pipelines and the browser WebSocket.
+
+**Fix:**
+Added `app/voice/fast_reply_service.py`: matches a bare goodbye/thanks/greeting against a fixed-phrase check and returns an instant canned reply with no LLM call, wired into Twilio, Plivo, and the browser WebSocket. Gated by an admin-config toggle (on by default) with a UI control in the admin panel.
+**Files:** `app/voice/fast_reply_service.py`, `app/admin/admin_config_service.py`, `app/routers/admin.py`, `app/routers/telephony_plivo.py`, `app/routers/telephony_twilio.py`, `app/routers/websockets.py`, `frontend/app/admin/page.tsx`, `tests/test_twilio_stream_pipeline.py`
+
+---
+
+## 101. Turn-Taking Heuristic Only Ran on Phone Calls — Browser Calls Had No Equivalent Protection
+
+**Problem:**
+The unfinished-turn heuristic (#49, #77) only ever ran in the Twilio/Plivo routers. Browser WebSocket calls had no equivalent check, and separately weren't tracking Deepgram's own `speech_final` signal at all — a second, independent source of "is the caller actually done talking."
+
+**Fix:**
+Extended `sounds_unfinished()` usage into `app/routers/websockets.py`'s browser pipeline, matching the phone routers' behavior, and added `speech_final` tracking to `deepgram_service.py` so the browser path can use it alongside the heuristic.
+**Files:** `app/core/config.py`, `app/routers/websockets.py`, `app/voice/deepgram_service.py`, `app/voice/frontier_breaking_silence_service.py`, `app/voice/openai_whisper_service.py`
+
+---
+
+## 102. Booking/Reschedule Turn Re-Fetched a Fresh Google Calendar Access Token Per Call
+
+**Problem:**
+A single booking or reschedule turn could involve several Google Calendar API calls (check availability, create/update event, etc.), and each one re-ran the OAuth token exchange independently instead of sharing one.
+
+**Fix:**
+Reworked `google_calendar_service.py` to fetch one access token per turn and reuse it across every Calendar call made within that turn, instead of re-authenticating per call.
+**Files:** `app/integrations/google_calendar_service.py`, `app/integrations/meeting_tools.py`, `tests/test_meeting_booking.py`
+
+---
+
+## 103. Only One VAD Backend Available — No Way to Compare or Switch Without a Code Change
+
+**Problem:**
+Silero was the only voice activity detection backend. Trying an alternative required a code change and redeploy, with no way to A/B it live.
+
+**Fix:**
+Added `app/voice/ten_vad_service.py` wrapping TEN-framework's TEN VAD behind the same `detect_speech(audio_bytes, sensitivity)` contract as the existing Silero `vad_service.py`, with an admin-selectable config flag to pick the active backend.
+**Files:** `app/voice/ten_vad_service.py`, `app/admin/admin_config_service.py`, `app/core/config.py`, `app/main.py`, `app/routers/admin.py`, `frontend/app/admin/page.tsx`
+
+---
+
+## 104. TEN VAD Reported `speech=True` Continuously, Even on Silence
+
+**Problem:**
+Live-tested right after adding TEN VAD (#103): every call logged `speech=True` on essentially every window, including pure silence.
+
+**Root Cause:**
+A fresh `TenVad` handler was created per invocation to avoid mixing internal state between concurrent calls (mirroring how Silero's `reset_states()` is called per call) — but TEN VAD's internal noise-floor tracking takes several frames to settle, and a brand-new handler's very first frame already sits at ~0.25–0.45 probability on pure silence, above a typical sensitivity threshold. A fresh handler every invocation meant that settling window never closed.
+
+**Fix:**
+Keep one persistent `TenVad` handler per call instead of per invocation, keyed by `asyncio.current_task()` (stable within a single call's own handler coroutine, distinct across concurrent calls) and dropped via the task's `add_done_callback` once that call ends — giving the real within-call continuity Silero gets from explicit state reset, without sharing state across concurrent calls.
+**Files:** `app/voice/ten_vad_service.py`, `tests/test_services.py`
+
+---
+
+## 105. TEN VAD Thresholds Were Calibrated for Silero's Probability Range, Not Its Own
+
+**Problem:**
+Even after #104's fix, silence still landed above threshold almost every time.
+
+**Root Cause:**
+TEN VAD's threshold config (`VAD_TEN_MIN`/`VAD_TEN_MAX`) was reusing Silero's 0.20–0.80 range. Measured on real call audio with the now-persistent per-call handler, TEN VAD's own settled silence actually sits around ~0.47–0.63 and real speech around ~0.57–0.94 — a much narrower, higher band than Silero's.
+
+**Fix:**
+Recalibrated `VAD_TEN_MIN`/`VAD_TEN_MAX` to match TEN VAD's measured live-call range instead of Silero's.
+**Files:** `app/core/config.py`
+
+---
+
+## 106. Browser Agent Test Calls Had No `end_call` Tool
+
+**Problem:**
+The `end_call` tool (#94) was wired into the Twilio/Plivo phone routers and the Realtime bridge, but not into the browser cascade pipeline used for in-console agent test calls — a browser test session never matched real call behavior: the model could say goodbye but had no way to actually end the session.
+
+**Fix:**
+Wired `build_end_call_tool` into both the cascade and realtime browser pipelines, gated by the same admin-wide kill switch and per-agent toggle the phone routers already use, firing on a fast "goodbye" reply the same way the phone side does.
+**Files:** `app/routers/websockets.py`, `app/telephony/shared.py`, `app/voice/realtime_service.py`
+
+---
+
+## 107. Turn-Heuristic Word/Phrase Lists Were Hardcoded — No Admin Edit Without a Redeploy
+
+**Problem:**
+The admin panel showed the filler sounds / connector phrases / number words the turn-taking heuristic (#49, #77, #101) looks for as a read-only display of hardcoded module constants in `app/voice/turn_heuristics.py` — changing or adding an entry required a code change and redeploy.
+
+**Fix:**
+Added admin-config overrides (comma-separated, empty = built-in defaults) read live by `sounds_unfinished()`, a `PUT /api/admin/turn-heuristics` endpoint to save them, and an editable chip-list UI in the admin panel with add/remove per list.
+**Files:** `app/admin/admin_config_service.py`, `app/routers/admin.py`, `app/voice/turn_heuristics.py`, `app/routers/telephony_plivo.py`, `app/routers/telephony_twilio.py`, `frontend/app/admin/page.tsx`
+
+---
+
+## 108. TEN VAD Native Library Never Loaded in the Deployed Container
+
+**Problem:**
+In the deployed Docker container, `TenVad()` construction threw on every single call, silently falling back to RMS energy detection instead of TEN VAD — invisible unless you specifically went looking, since the fallback worked well enough not to crash anything.
+
+**Root Cause:**
+`python:3.11-slim` ships no apt packages at all, including `libc++1`, which TEN VAD's native library needs to load.
+
+**Fix:**
+Installed `libc++1` in the Docker image.
+**Files:** `Dockerfile`
+
+---
+
+## 109. TEN VAD Effective Threshold Tuned Down to 0.70 at Default Sensitivity
+
+**Context:**
+After #105's calibration, the effective threshold at the default sensitivity (`0.85`) worked out to `0.7375` (`min=0.70, max=0.95`). Wanted the real number actually used on calls to land on `0.70` instead.
+
+**Change:**
+Lowered `VAD_TEN_MIN` from `0.70` to `0.66` (`min + (1-0.85)×(max-min)` ≈ `0.7035`). Note this *thins* the safety margin above the measured silence ceiling (`0.631`) at max sensitivity, where threshold equals `min` exactly — margin drops from `0.069` to `0.029`. Still clears it, just with less room; worth re-measuring if silence ever starts false-triggering again.
+**Files:** `app/core/config.py`, `config.yaml`, `tests/test_services.py`
+
+---
+
+## 110. Meeting-Booking Calls Failed with `GoogleCalendarNotConfigured`
+
+**Problem:**
+A live call's `check_availability` tool call failed with `GoogleCalendarNotConfigured: GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be set to use calendar booking`, even though a user had already connected their Google account via `/api/integrations/google/connect`.
+
+**Root Cause:**
+`GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` are app-level OAuth client credentials (one Google Cloud OAuth client for the whole deployment), separate from each user's own per-account connection (their stored refresh token). Both `build_auth_url()` and the token exchange call `_client_config()` in `google_calendar_service.py`, which raises this error whenever the two env vars are missing from the running process, regardless of whether a user's own account is already connected. The running backend process simply never had them set.
+
+**Fix:**
+Added `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` to `.env` (from a Google Cloud OAuth client already created for this project) and restarted the backend so `load_dotenv()` picked them up.
+**Files:** `.env`
+
+---
+
+## 111. Deepgram WebSocket Connection Failing to Open on the Hugging Face Deployment
+
+**Problem:**
+On the Hugging Face Space deployment, live calls logged `AsyncListenWebSocketClient.start failed` / `[Deepgram Stream] Connection failed to open - check DEEPGRAM_API_KEY and network/DNS to Deepgram` (`app/voice/deepgram_service.py`). The same key verified clean from an independent network: DNS for `api.deepgram.com` resolved, `GET /v1/projects` returned `200` with the real project, and a raw `wss://api.deepgram.com/v1/listen` connection using that exact key opened successfully — so the key itself and Deepgram's service were not the problem.
+
+**Root Cause (likely, pending confirmation on the Space itself):**
+`.env` is gitignored and the `Dockerfile` only copies `app/` and `config.yaml` into the image — no `.env` ever reaches the deployed container, so `app/core/config.py`'s `load_dotenv()` has nothing to load there. Every secret, `DEEPGRAM_API_KEY` included, has to come from a Space-level secret (Settings → Variables and secrets) instead of the local file — same class of gap as #110's `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, just on a different host. The Deepgram SDK's `start()` swallows the real auth/handshake exception on a bad or missing key and just returns `False` — exactly the failure pattern reported, with no further detail in the log.
+
+**Fix:**
+Diagnosis handed back to confirm `DEEPGRAM_API_KEY` is actually set as a Space secret with the same value already verified working locally. Not yet confirmed resolved on the Space itself.
+**Files:** (none — deployment/secrets configuration, no code change)
+
+---
+
+## 112. Agent Test Dock Chat Replies Paid Full Voice Synthesis Cost for Audio Nobody Heard
+
+**Problem:**
+Typing a message in the agent test dock's chat mode ran through the exact same pipeline as a spoken turn, including full ElevenLabs TTS synthesis of every sentence of the reply. That audio was streamed to the browser and silently discarded (chat mode never plays it), and the chat input stayed disabled the whole time, since the backend only re-enabled it after sending `audio_end`, itself only sent once TTS for the entire reply had finished.
+
+**Root Cause:**
+Commit 33b6cb5 ("Add a text chat mode to the agent test dock alongside audio") only changed frontend behavior - skip mic autostart, mute incoming audio playback, send text via the existing `text_input` message. `run_agent_pipeline` on the backend had no branch distinguishing a text-origin turn from a spoken one, so it ran the full TTS step regardless.
+
+**Fix:**
+Added `is_text_only` (derived from `transcript_override`, which is only ever set for `text_input` turns) and skipped the `text_to_speech_stream` calls inside `_speak_filler_audio` and `_tts_stream_sentences` for those turns. The `audio_end`/state handshake still fires normally right after the LLM text finishes, so turn-taking stays correct and the chat input unlocks immediately instead of waiting on unheard audio.
+**Files:** `app/routers/websockets.py`
+
+---
+
+## 113. Test-Dock Attached Documents Fed KB Content Into Every Turn Regardless of `kb_instructions`
+
+**Problem:**
+The agent test dock's "attached documents" selector (which defaults to the agent's own `selected_kb_doc_ids`) triggered an eager, unconditional knowledge-base retrieval on every single turn - injecting document content into the prompt even when the agent's `kb_instructions` field said nothing about using a KB, and even on turns with nothing to do with any document (e.g. a meeting-booking turn).
+
+**Root Cause:**
+The `doc_ids` eager-fetch path in `run_agent_pipeline` (for ad hoc per-session test documents) had no gating check at all, unlike the agent's own `search_knowledge_base` tool path (`get_eligible_kb_documents`), which already required both a selected document and a non-empty `kb_instructions` before even offering that tool.
+
+**Fix:**
+Gated the eager `doc_ids` fetch behind the same rule the tool path already used: fetch only when a document is attached *and* `kb_instructions` actually has text telling the agent when to use it. Added `has_eager_kb` and used it in place of the old `bool(doc_ids)` check throughout.
+**Files:** `app/routers/websockets.py`
+
+---
+
+## 114. Google Calendar API Calls Had No HTTP Connection Pooling
+
+**Problem:**
+Every Google Calendar/OAuth call (token exchange, token refresh, freeBusy lookup, event create/update/delete) opened a brand-new `httpx.AsyncClient` per call, paying a fresh TCP+TLS handshake every single time even though every call goes to the same `googleapis.com` host - adding avoidable latency to every meeting-booking and reschedule turn.
+
+**Root Cause:**
+`google_calendar_service.py` never adopted the pooled-client pattern already used elsewhere in this codebase for exactly this reason (`app/telephony/shared.py`'s `get_webhook_http_client`).
+
+**Fix:**
+Added a module-level pooled `httpx.AsyncClient` (`_get_http_client()`), reused across every Calendar/OAuth call in the module, with timeouts passed per-request instead of fixed at client construction.
+**Files:** `app/integrations/google_calendar_service.py`
