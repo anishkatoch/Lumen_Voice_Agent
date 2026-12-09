@@ -857,6 +857,39 @@ async def _summarize_with_fallback(prompt: str, max_tokens: int) -> str | None:
     return None
 
 
+_DYNAMIC_ACK_MAX_TOKENS = 16
+
+
+async def generate_dynamic_ack(transcript: str) -> str | None:
+    """A short, freshly-generated spoken reaction to `transcript` - not
+    picked from any fixed list (see pick_filler_phrase above for that) -
+    meant to be spoken the instant a turn ends, while RAG and the real reply
+    are still being produced, so there's no dead air before the first real
+    sentence is ready. Generated fresh every turn from the caller's actual
+    words via one cheap LLM call (same provider/fallback chain as
+    generate_memory_summary below), so unlike the KB-search-only filler it
+    applies to any turn. Returns None - callers should just skip the ack,
+    never fall back to a canned phrase - if the call fails or comes back
+    empty."""
+    text = (transcript or "").strip()
+    if not text:
+        return None
+    prompt = (
+        "A caller on a voice call just said the line below. Write ONE short, "
+        "natural spoken reaction to it (2-6 words) that will be spoken out "
+        "loud right now, before any real answer has been prepared - so it "
+        "must not answer the question, state any fact, or promise a specific "
+        "action. React to what they actually said rather than reusing the "
+        "same generic phrase every time. No filler sounds like um or uh. "
+        "Reply with only the reaction itself - no quotes, no punctuation "
+        f"besides a single trailing comma or period.\n\nCaller said: {text}"
+    )
+    result = await _summarize_with_fallback(prompt, _DYNAMIC_ACK_MAX_TOKENS)
+    if not result:
+        return None
+    return result.strip().strip('"').strip() or None
+
+
 async def generate_call_summary(messages: list[dict]) -> str:
     """One-paragraph summary of a single finished call, for Call Analytics.
     Distinct from generate_memory_summary below, which is a rolling per-user

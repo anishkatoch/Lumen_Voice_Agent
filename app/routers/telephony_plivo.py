@@ -456,7 +456,8 @@ async def plivo_stream_endpoint(websocket: WebSocket):
     from app.voice.deepgram_service import get_streaming_transcriber
     from app.voice.llm_service import (
         generate_response_stream, build_system_prompt,
-        pick_filler_phrase, classify_filler_category, detect_tool_call_stream, build_openai_tool,
+        pick_filler_phrase, classify_filler_category, generate_dynamic_ack,
+        detect_tool_call_stream, build_openai_tool,
         stream_tool_result_response,
     )
     from app.conversations.message_repo import save_message, get_session_messages
@@ -535,6 +536,10 @@ async def plivo_stream_endpoint(websocket: WebSocket):
     # TURN_HEURISTIC_ENABLED, so an admin's on/off toggle takes effect without
     # a redeploy, for every agent, regardless of that agent's own filler_phrases field.
     FILLER_PHRASES_ENABLED = True
+    # Dynamic, freshly-generated acknowledgment covering every turn's dead
+    # air, not just KB lookups - see DYNAMIC_ACK_ENABLED re-read below and
+    # generate_dynamic_ack in app/voice/llm_service.py. Off by default.
+    DYNAMIC_ACK_ENABLED = False
 
     async def _setup_call(query_params: dict, plivo_call_uuid: str | None) -> bool:
         """Resolve agent/user/conversation. Unlike Twilio, Plivo forwards the
@@ -767,7 +772,20 @@ async def plivo_stream_endpoint(websocket: WebSocket):
         is_processing = True
         full_reply_parts: list[str] = []
         _retrieval_filler_task: asyncio.Task | None = None
+        _dynamic_ack_task: asyncio.Task | None = None
         _stuck_watchdog_task = asyncio.create_task(_warn_if_stuck_processing("Plivo"))
+
+        async def _cover_turn_start_with_ack():
+            # Started the instant the turn is accepted as over (see below) -
+            # not scoped to KB lookups like _cover_retrieval_delay below, so
+            # it covers the dead air on every turn, tool-calling or not.
+            # Generated fresh from the caller's own words, never a canned
+            # phrase, so there's no fallback on failure - skip silently.
+            ack = await generate_dynamic_ack(user_message)
+            if not ack:
+                return
+            full_reply_parts.append(ack)
+            await _speak(ack, gen)
 
         async def _cover_retrieval_delay():
             nonlocal _last_filler
@@ -784,9 +802,11 @@ async def plivo_stream_endpoint(websocket: WebSocket):
             await _speak(filler, gen)
 
         async def _speak_covering_delay(text: str):
-            nonlocal _retrieval_filler_task
+            nonlocal _retrieval_filler_task, _dynamic_ack_task
             if _retrieval_filler_task and not _retrieval_filler_task.done():
                 _retrieval_filler_task.cancel()
+            if _dynamic_ack_task and not _dynamic_ack_task.done():
+                _dynamic_ack_task.cancel()
             await _speak(text, gen)
 
         try:
@@ -823,6 +843,9 @@ async def plivo_stream_endpoint(websocket: WebSocket):
                             _end_call_requested = True
                         _end_call_task = schedule_end_call(_mark_end_call)
                     return
+
+            if DYNAMIC_ACK_ENABLED:
+                _dynamic_ack_task = asyncio.create_task(_cover_turn_start_with_ack())
 
             # History fetch and user-message save are independent Supabase
             # round trips - run the save in the background (the turn already
@@ -882,7 +905,7 @@ async def plivo_stream_endpoint(websocket: WebSocket):
                     from app.telephony.shared import schedule_end_call, END_CALL_GRACE_SECONDS
 
                     async def _dispatch_tool(fn: dict | None, args: dict) -> str:
-                        nonlocal _end_call_task, _retrieval_filler_task
+                        nonlocal _end_call_task, _retrieval_filler_task, _dynamic_ack_task
                         if fn and fn.get("kind") == "internal_end_call":
                             # end_call already said its goodbye as the spoken
                             # text preceding this tool call in the same turn -
@@ -890,6 +913,8 @@ async def plivo_stream_endpoint(websocket: WebSocket):
                             # (cancellable) hangup timer.
                             if _retrieval_filler_task and not _retrieval_filler_task.done():
                                 _retrieval_filler_task.cancel()
+                            if _dynamic_ack_task and not _dynamic_ack_task.done():
+                                _dynamic_ack_task.cancel()
                             print(f"[Plivo] end_call tool invoked (reason={(args.get('reason') or '')!r}) - "
                                   f"ending call in {END_CALL_GRACE_SECONDS}s unless the caller speaks again")
                             if _end_call_task and not _end_call_task.done():
@@ -908,12 +933,18 @@ async def plivo_stream_endpoint(websocket: WebSocket):
                             # that reliably exceed its delay even with nothing slow going on.
                             if _retrieval_filler_task and not _retrieval_filler_task.done():
                                 _retrieval_filler_task.cancel()
+                            if _dynamic_ack_task and not _dynamic_ack_task.done():
+                                _dynamic_ack_task.cancel()
                             return await _record_answer_tool(args)
                         if fn and fn.get("kind") == "internal_kb_search":
                             # Only here does a filler ("let me check that for
                             # you") make sense - started right around the
                             # actual KB lookup, not for meeting/webhook calls
-                            # or while the LLM is just thinking.
+                            # or while the LLM is just thinking. Cancel any
+                            # still-running dynamic ack first so the two
+                            # never both speak back to back for one wait.
+                            if _dynamic_ack_task and not _dynamic_ack_task.done():
+                                _dynamic_ack_task.cancel()
                             if FILLER_PHRASES_ENABLED:
                                 _retrieval_filler_task = asyncio.create_task(_cover_retrieval_delay())
                             try:
@@ -990,6 +1021,8 @@ async def plivo_stream_endpoint(websocket: WebSocket):
         finally:
             if _retrieval_filler_task and not _retrieval_filler_task.done():
                 _retrieval_filler_task.cancel()
+            if _dynamic_ack_task and not _dynamic_ack_task.done():
+                _dynamic_ack_task.cancel()
             if not _stuck_watchdog_task.done():
                 _stuck_watchdog_task.cancel()
             if gen == _speech_gen:
@@ -1031,6 +1064,7 @@ async def plivo_stream_endpoint(websocket: WebSocket):
                 TURN_HEURISTIC_ENABLED = (await asyncio.to_thread(get_admin_config, "turn_heuristic_enabled")) != "false"
                 TURN_DETECTION_METHOD = await asyncio.to_thread(get_admin_config, "turn_detection_method")
                 FILLER_PHRASES_ENABLED = (await asyncio.to_thread(get_admin_config, "filler_phrases_enabled")) != "false"
+                DYNAMIC_ACK_ENABLED = (await asyncio.to_thread(get_admin_config, "dynamic_ack_enabled")) == "true"
                 FAST_REPLY_ENABLED = (await asyncio.to_thread(get_admin_config, "fast_reply_enabled")) != "false"
                 # Offered by default on every call - gated by both the
                 # admin-wide kill switch and this agent's own toggle (the

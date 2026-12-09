@@ -743,6 +743,7 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
     from app.admin.admin_config_service import get as get_admin_config
     _realtime_active = await asyncio.to_thread(get_admin_config, "voice_pipeline") == "realtime"
     FILLER_PHRASES_ENABLED = (await asyncio.to_thread(get_admin_config, "filler_phrases_enabled")) != "false"
+    DYNAMIC_ACK_ENABLED = (await asyncio.to_thread(get_admin_config, "dynamic_ack_enabled")) == "true"
     FAST_REPLY_ENABLED = (await asyncio.to_thread(get_admin_config, "fast_reply_enabled")) != "false"
     # Re-read live (like the two above) so the admin's existing phone-call
     # kill switch also takes effect here without a redeploy - same flag,
@@ -896,6 +897,7 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
     async def run_agent_pipeline(pcm_bytes: bytes, sr: int = 16000,
                                  transcript_override: str | None = None, dg_stream=None):
         _retrieval_filler_task: asyncio.Task | None = None
+        _dynamic_ack_task: asyncio.Task | None = None
         try:
             t0 = time.time()
             if transcript_override:
@@ -928,7 +930,7 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
             from app.voice.llm_service import (
                 build_system_prompt, build_openai_tool,
                 detect_tool_call_stream, stream_tool_result_response,
-                pick_filler_phrase, classify_filler_category,
+                pick_filler_phrase, classify_filler_category, generate_dynamic_ack,
             )
 
             full_reply_parts: list[str] = []
@@ -960,9 +962,24 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                 full_reply_parts.append(filler)
                 await _speak_filler_audio(filler)
 
+            async def _cover_turn_start_with_ack():
+                # Started the instant the turn is accepted as over (see
+                # below) - not scoped to KB lookups like
+                # _cover_retrieval_delay above, so it covers the dead air on
+                # every turn, tool-calling or not. Generated fresh from the
+                # caller's own words (generate_dynamic_ack), never a canned
+                # phrase, so there is no fallback on failure - skip silently.
+                ack = await generate_dynamic_ack(transcript)
+                if not ack:
+                    return
+                full_reply_parts.append(ack)
+                await _speak_filler_audio(ack)
+
             def _cancel_retrieval_filler():
                 if _retrieval_filler_task and not _retrieval_filler_task.done():
                     _retrieval_filler_task.cancel()
+                if _dynamic_ack_task and not _dynamic_ack_task.done():
+                    _dynamic_ack_task.cancel()
 
             if FAST_REPLY_ENABLED:
                 nonlocal _last_fast_reply, _end_call_task
@@ -1000,6 +1017,9 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                     session.state = AgentState.LISTENING
                     await manager.send_json(websocket, {"type": "state", "state": "LISTENING"})
                     return
+
+            if DYNAMIC_ACK_ENABLED and not is_text_only:
+                _dynamic_ack_task = asyncio.create_task(_cover_turn_start_with_ack())
 
             t1 = time.time()
             # No eager agent-KB fetch here - when the agent has eligible KB
@@ -1129,6 +1149,11 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                                 # for you") make sense - started right around
                                 # the actual KB lookup, not for meeting/webhook
                                 # calls or while the LLM is just thinking.
+                                # Cancel any still-running dynamic ack first so
+                                # the two never both speak back to back for
+                                # one wait.
+                                if _dynamic_ack_task and not _dynamic_ack_task.done():
+                                    _dynamic_ack_task.cancel()
                                 if FILLER_PHRASES_ENABLED:
                                     _retrieval_filler_task = asyncio.create_task(_cover_retrieval_delay())
                                 try:
@@ -1214,6 +1239,8 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
         except Exception as e:
             if _retrieval_filler_task and not _retrieval_filler_task.done():
                 _retrieval_filler_task.cancel()
+            if _dynamic_ack_task and not _dynamic_ack_task.done():
+                _dynamic_ack_task.cancel()
             print(f"[Agent WS] Pipeline error: {e}")
             import traceback; traceback.print_exc()
             session.state = AgentState.LISTENING

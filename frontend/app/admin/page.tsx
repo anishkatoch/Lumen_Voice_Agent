@@ -60,6 +60,7 @@ interface AdminConfig {
   turn_heuristic_enabled: string;
   turn_detection_method: string;
   filler_phrases_enabled: string;
+  dynamic_ack_enabled: string;
   end_call_tool_enabled: string;
   fast_reply_enabled: string;
   vad_provider: string;
@@ -801,13 +802,17 @@ function ProvidersTab({ config, status, onSave }: {
               options={[
                 { value: "heuristic", label: "Keyword heuristic (default)" },
                 { value: "semantic",  label: "Semantic (LLM-based)" },
+                { value: "livekit",   label: "LiveKit model (local, multilingual)" },
               ]} />
             <div style={{ marginTop: 10 }}>
               <Notice>
                 Keyword heuristic checks the transcript for filler words, trailing punctuation, and
-                connector phrases - instant, no extra cost. Semantic asks a small language model whether
-                the transcript reads as a finished thought - catches more unfinished turns, but adds one
-                model call (~1-1.5s timeout) to the silence-timer decision.
+                connector phrases - instant, no extra cost. Semantic asks a small language model (via
+                OpenAI) whether the transcript reads as a finished thought - catches more unfinished
+                turns, but adds one model call (~1-1.5s timeout) to the silence-timer decision. LiveKit
+                model runs LiveKit&apos;s own open-source end-of-turn model locally instead - no per-call
+                API cost, but its first use downloads a ~400MB model file and it only supports the
+                languages LiveKit trained it on.
               </Notice>
             </div>
           </div>
@@ -827,6 +832,22 @@ function ProvidersTab({ config, status, onSave }: {
         <div style={{ marginTop: 14 }}>
           <RadioGroup label="Spoken filler phrases" value={local.filler_phrases_enabled}
             onChange={set("filler_phrases_enabled")}
+            options={[{ value: "true", label: "On" }, { value: "false", label: "Off" }]} />
+        </div>
+      </Section>
+
+      <Section title="Dynamic acknowledgment (phone + browser calls)">
+        <Notice>
+          The instant any turn ends, before the knowledge base or LLM have produced anything, the
+          agent speaks a short reaction generated fresh from what the caller just said (&quot;got
+          it&quot;, &quot;let&apos;s see&quot; - never answering the question itself) so there is no
+          dead air while the real reply is prepared. Unlike the filler phrases above, this is not
+          picked from a fixed list and is not limited to knowledge-base lookups - it costs one extra,
+          cheap LLM call on every single turn. Off by default.
+        </Notice>
+        <div style={{ marginTop: 14 }}>
+          <RadioGroup label="Dynamic acknowledgment" value={local.dynamic_ack_enabled}
+            onChange={set("dynamic_ack_enabled")}
             options={[{ value: "true", label: "On" }, { value: "false", label: "Off" }]} />
         </div>
       </Section>
