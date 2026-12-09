@@ -75,6 +75,14 @@ DEFAULTS: dict[str, str] = {
     # hear dead air. "false" turns this off for every agent, existing and
     # future, regardless of that agent's own filler_phrases field.
     "filler_phrases_enabled": "true",
+    # A short, freshly-generated (not templated) spoken reaction fired the
+    # instant any turn ends, covering the dead air before RAG+the real reply
+    # produce a first sentence - unlike filler_phrases_enabled above (a fixed
+    # per-agent phrase list, scoped only to KB-search tool calls), this calls
+    # a cheap LLM fresh on every single turn and applies generally. Off by
+    # default - it's an extra LLM call on every turn. See
+    # generate_dynamic_ack in app/voice/llm_service.py.
+    "dynamic_ack_enabled": "false",
     # Lets the model end a phone call itself (the end_call tool, offered on
     # every call by default - see app.telephony.shared.build_end_call_tool)
     # once the conversation has genuinely finished. "false" is an instant
