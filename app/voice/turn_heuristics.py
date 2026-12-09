@@ -102,12 +102,19 @@ def sounds_unfinished(text: str | None) -> bool:
 
 
 async def check_turn_unfinished(text: str | None, method: str = "heuristic") -> bool:
-    """Dispatches to sounds_unfinished() above, or to the LLM-based
-    alternative in semantic_turn_detection.py, based on the admin
-    `turn_detection_method` setting. Call sites await this instead of
-    calling sounds_unfinished() directly so either method can be selected
-    without touching the pipeline code."""
+    """Dispatches to sounds_unfinished() above, or to one of the model-based
+    alternatives, based on the admin `turn_detection_method` setting. Call
+    sites await this instead of calling sounds_unfinished() directly so any
+    method can be selected without touching the pipeline code.
+
+    - "semantic": app/voice/semantic_turn_detection.py (OpenAI call)
+    - "livekit":  app/voice/livekit_turn_detector_service.py (LiveKit's
+      open-source multilingual model, run in-process - no LiveKit server)
+    """
     if method == "semantic":
         from app.voice.semantic_turn_detection import sounds_unfinished as semantic_sounds_unfinished
         return await semantic_sounds_unfinished(text)
+    if method == "livekit":
+        from app.voice.livekit_turn_detector_service import sounds_unfinished as livekit_sounds_unfinished
+        return await livekit_sounds_unfinished(text)
     return sounds_unfinished(text)

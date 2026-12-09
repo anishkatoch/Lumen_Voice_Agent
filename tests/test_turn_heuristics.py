@@ -1,5 +1,6 @@
 """Tests for sounds_unfinished (app/voice/turn_heuristics.py)."""
-from app.voice.turn_heuristics import sounds_unfinished
+import pytest
+from app.voice.turn_heuristics import sounds_unfinished, check_turn_unfinished
 
 
 class TestExistingSignals:
@@ -47,3 +48,40 @@ class TestTrailingNumbers:
     def test_non_number_word_is_finished(self):
         assert sounds_unfinished("book it for noon") is False
         assert sounds_unfinished("that works for me") is False
+
+
+class TestCheckTurnUnfinishedDispatch:
+    """check_turn_unfinished() is the single switch point every call site
+    (Twilio, Plivo, both websocket handlers) goes through instead of
+    calling a specific method's sounds_unfinished() directly - these
+    confirm each admin `turn_detection_method` value reaches its own
+    implementation, and that an unrecognized value is treated the same
+    as the default rather than erroring on a live call."""
+
+    @pytest.mark.asyncio
+    async def test_default_and_heuristic_use_the_keyword_heuristic(self):
+        assert await check_turn_unfinished("book it for tomorrow,") is True
+        assert await check_turn_unfinished("book it for tomorrow,", "heuristic") is True
+        assert await check_turn_unfinished("what is your leave policy?") is False
+
+    @pytest.mark.asyncio
+    async def test_semantic_delegates_to_semantic_turn_detection(self, mocker):
+        mocked = mocker.patch(
+            "app.voice.semantic_turn_detection.sounds_unfinished",
+            return_value=True,
+        )
+        assert await check_turn_unfinished("some partial transcript", "semantic") is True
+        mocked.assert_called_once_with("some partial transcript")
+
+    @pytest.mark.asyncio
+    async def test_livekit_delegates_to_livekit_turn_detector_service(self, mocker):
+        mocked = mocker.patch(
+            "app.voice.livekit_turn_detector_service.sounds_unfinished",
+            return_value=True,
+        )
+        assert await check_turn_unfinished("some partial transcript", "livekit") is True
+        mocked.assert_called_once_with("some partial transcript")
+
+    @pytest.mark.asyncio
+    async def test_unknown_method_falls_back_to_the_keyword_heuristic(self):
+        assert await check_turn_unfinished("book it for tomorrow,", "not-a-real-method") is True
