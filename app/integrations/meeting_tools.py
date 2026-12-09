@@ -168,7 +168,7 @@ def build_book_meeting_tool() -> dict:
             {"name": "attendee_name", "type": "string",
              "description": "The caller's name."},
             {"name": "attendee_email", "type": "string",
-             "description": "The caller's email for the calendar invite. Spell it back and get confirmation before booking. Omit if they decline."},
+             "description": "The caller's email for the calendar invite. Spell it back slowly, one letter at a time with a brief pause between letters, and get confirmation before booking. Omit if they decline."},
             {"name": "topic", "type": "string",
              "description": "Short subject for the meeting."},
         ],
@@ -181,8 +181,8 @@ def build_cancel_meeting_tool() -> dict:
         "kind": KIND_CANCEL_MEETING,
         "description": (
             "Cancel an upcoming meeting that was booked on this calendar. Ask for the email "
-            "address the meeting was booked under (spell it back to confirm), and always "
-            "confirm with the caller before cancelling."
+            "address the meeting was booked under (spell it back slowly, one letter at a time, to "
+            "confirm), and always confirm with the caller before cancelling."
         ),
         "parameters": [
             {"name": "attendee_email", "type": "string",
@@ -257,8 +257,9 @@ def build_meeting_system_context(agent: dict) -> str:
         f"\nMeetings are {duration} minutes long, bookable between {hours_start} and {hours_end}."
         "\nFlow: ask what day works for them, call check_availability for that day ONCE, offer a "
         "few of the returned open times, then confirm the chosen time, the caller's name, and "
-        "their email address (spell the email back to them) before calling book_meeting. If they "
-        "do not want an email invite, book without one."
+        "their email address before calling book_meeting. When spelling the email back, say it "
+        "slowly, one letter at a time, with a brief pause between each letter - do not rattle it "
+        "off at normal speaking speed. If they do not want an email invite, book without one."
         "\nAs soon as the caller names one of the times you just offered (or otherwise clearly "
         "agrees to a specific time), that is decided - repeat it back once in one short sentence "
         "and move straight to asking for their name. Do NOT call check_availability again for "
@@ -274,8 +275,8 @@ def build_meeting_system_context(agent: dict) -> str:
         "booking or repeat everything from the beginning."
         "\nTo cancel or move an existing meeting you need the email address it was booked under. "
         "If the caller already gave their email earlier in this conversation (for example when "
-        "booking), reuse it without asking again; only ask (and spell it back) when you do not "
-        "have it yet. Confirm the caller really wants to cancel before calling cancel_meeting. "
+        "booking), reuse it without asking again; only ask (and spell it back slowly, one letter "
+        "at a time) when you do not have it yet. Confirm the caller really wants to cancel before calling cancel_meeting. "
         "For a new time, call check_availability first, and once the caller agrees to the new "
         "slot call reschedule_meeting immediately - do not re-confirm details you already have."
         + (f"\nAdditional booking rules from the business:\n{extra}" if extra else "")
