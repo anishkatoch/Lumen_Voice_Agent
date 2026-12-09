@@ -58,6 +58,7 @@ interface AdminConfig {
   call_retry_interval_minutes: string;
   call_retry_max_attempts:     string;
   turn_heuristic_enabled: string;
+  turn_detection_method: string;
   filler_phrases_enabled: string;
   end_call_tool_enabled: string;
   fast_reply_enabled: string;
@@ -793,6 +794,24 @@ function ProvidersTab({ config, status, onSave }: {
             onChange={set("turn_heuristic_enabled")}
             options={[{ value: "true", label: "On" }, { value: "false", label: "Off" }]} />
         </div>
+        {local.turn_heuristic_enabled === "true" && (
+          <div style={{ marginTop: 14, paddingTop: 14, borderTop: "1px solid var(--border)" }}>
+            <RadioGroup label="Detection method" value={local.turn_detection_method}
+              onChange={set("turn_detection_method")}
+              options={[
+                { value: "heuristic", label: "Keyword heuristic (default)" },
+                { value: "semantic",  label: "Semantic (LLM-based)" },
+              ]} />
+            <div style={{ marginTop: 10 }}>
+              <Notice>
+                Keyword heuristic checks the transcript for filler words, trailing punctuation, and
+                connector phrases - instant, no extra cost. Semantic asks a small language model whether
+                the transcript reads as a finished thought - catches more unfinished turns, but adds one
+                model call (~1-1.5s timeout) to the silence-timer decision.
+              </Notice>
+            </div>
+          </div>
+        )}
         <div style={{ marginTop: 14, paddingTop: 14, borderTop: "1px solid var(--border)" }}>
           <TurnHeuristicWordsPanel />
         </div>

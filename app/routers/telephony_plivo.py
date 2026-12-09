@@ -463,8 +463,9 @@ async def plivo_stream_endpoint(websocket: WebSocket):
     from app.agents.agent_repo import get_agent, get_agent_functions
     from app.voice.deepgram_service import transcribe_audio_smart
     from app.voice.vad_service import build_wav_bytes
-    from app.voice.turn_heuristics import sounds_unfinished
+    from app.voice.turn_heuristics import check_turn_unfinished
     from app.core.config import TURN_HEURISTIC_ENABLED as _TURN_HEURISTIC_ENABLED_DEFAULT
+    from app.core.config import TURN_DETECTION_METHOD as _TURN_DETECTION_METHOD_DEFAULT
     import json, base64
 
     await websocket.accept()
@@ -524,6 +525,10 @@ async def plivo_stream_endpoint(websocket: WebSocket):
     # this frozen config.yaml value, so an admin's on/off toggle takes effect
     # without a redeploy.
     TURN_HEURISTIC_ENABLED = _TURN_HEURISTIC_ENABLED_DEFAULT
+    # Which implementation TURN_HEURISTIC_ENABLED above runs - heuristic
+    # (default) or semantic, see app/voice/semantic_turn_detection.py. Also
+    # re-read live from the admin panel below.
+    TURN_DETECTION_METHOD = _TURN_DETECTION_METHOD_DEFAULT
     BARGE_IN_STREAK_NEEDED = 4
     RETRIEVAL_FILLER_DELAY_SECONDS = 1.2
     # Re-read live from the admin panel once the call starts (below), same as
@@ -1024,6 +1029,7 @@ async def plivo_stream_endpoint(websocket: WebSocket):
 
                 from app.admin.admin_config_service import get as get_admin_config
                 TURN_HEURISTIC_ENABLED = (await asyncio.to_thread(get_admin_config, "turn_heuristic_enabled")) != "false"
+                TURN_DETECTION_METHOD = await asyncio.to_thread(get_admin_config, "turn_detection_method")
                 FILLER_PHRASES_ENABLED = (await asyncio.to_thread(get_admin_config, "filler_phrases_enabled")) != "false"
                 FAST_REPLY_ENABLED = (await asyncio.to_thread(get_admin_config, "fast_reply_enabled")) != "false"
                 # Offered by default on every call - gated by both the
@@ -1186,7 +1192,7 @@ async def plivo_stream_endpoint(websocket: WebSocket):
                     if speech_chunks >= SPEECH_THRESHOLD and silence_chunks >= required_silence:
                         if (TURN_HEURISTIC_ENABLED
                                 and _turn_extensions_used < TURN_HEURISTIC_MAX_EXTENSIONS
-                                and _dg_stream and sounds_unfinished(_dg_stream.get_last_partial())):
+                                and _dg_stream and await check_turn_unfinished(_dg_stream.get_last_partial(), TURN_DETECTION_METHOD)):
                             _turn_extensions_used += 1
                             continue
 

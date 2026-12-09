@@ -8,9 +8,9 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from app.auth.dependencies import decode_supabase_token
 from app.core.config import (
     VAD_SENSITIVITY, VAD_BARGE_IN_SENSITIVITY, VAD_SILENCE_LIMIT, VAD_MIN_SPEECH,
-    MEMORY_UPDATE_EVERY, TURN_HEURISTIC_ENABLED,
+    MEMORY_UPDATE_EVERY, TURN_HEURISTIC_ENABLED, TURN_DETECTION_METHOD,
 )
-from app.voice.turn_heuristics import sounds_unfinished
+from app.voice.turn_heuristics import check_turn_unfinished
 
 # Phone pipelines (telephony_twilio.py / telephony_plivo.py) already grant a
 # short extension instead of cutting a caller off mid-thought - see
@@ -328,7 +328,7 @@ async def websocket_endpoint(websocket: WebSocket, token: str):
                             if silence_chunks >= required_silence:
                                 if (TURN_HEURISTIC_ENABLED
                                         and _turn_extensions_used < TURN_HEURISTIC_MAX_EXTENSIONS
-                                        and _dg_stream and sounds_unfinished(_dg_stream.get_last_partial())):
+                                        and _dg_stream and await check_turn_unfinished(_dg_stream.get_last_partial(), TURN_DETECTION_METHOD)):
                                     _turn_extensions_used += 1
                                     continue
 
@@ -748,6 +748,7 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
     # kill switch also takes effect here without a redeploy - same flag,
     # see app/routers/telephony_twilio.py and app/voice/turn_heuristics.py.
     TURN_HEURISTIC_ENABLED = (await asyncio.to_thread(get_admin_config, "turn_heuristic_enabled")) != "false"
+    TURN_DETECTION_METHOD = await asyncio.to_thread(get_admin_config, "turn_detection_method")
 
     async def _execute_webhook(fn: dict, args: dict) -> str:
         """Call the configured webhook and return its response as a JSON string.
@@ -1339,7 +1340,7 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                             if silence_chunks >= required_silence:
                                 if (TURN_HEURISTIC_ENABLED
                                         and _turn_extensions_used < TURN_HEURISTIC_MAX_EXTENSIONS
-                                        and _dg_stream and sounds_unfinished(_dg_stream.get_last_partial())):
+                                        and _dg_stream and await check_turn_unfinished(_dg_stream.get_last_partial(), TURN_DETECTION_METHOD)):
                                     _turn_extensions_used += 1
                                     continue
 

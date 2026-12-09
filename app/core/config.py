@@ -96,6 +96,11 @@ VAD_TEN_MIN              = float(cfg("vad", "ten_threshold_min",     default=0.6
 VAD_TEN_MAX              = float(cfg("vad", "ten_threshold_max",     default=0.95))
 
 TURN_HEURISTIC_ENABLED        = bool(cfg("vad", "turn_heuristic_enabled", default=True))
+# Which implementation decides "did the caller actually finish talking?" -
+# heuristic is the keyword/punctuation check in app/voice/turn_heuristics.py
+# (default, no added latency); semantic calls a small LLM instead, see
+# app/voice/semantic_turn_detection.py. Admin-overridable without a redeploy.
+TURN_DETECTION_METHOD         = cfg("vad", "turn_detection_method", default="heuristic")
 
 # Silence (ms) Deepgram must see before it marks a transcript result
 # speech_final=True - its own ASR-integrated end-of-turn signal, exposed by

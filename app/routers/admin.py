@@ -72,7 +72,7 @@ async def update_admin_config(request: Request, current_user: dict = Depends(get
         "azure_openai_deployment", "azure_openai_embedding_deployment", "azure_openai_transcribe_deployment",
         "stt_model", "tts_elevenlabs_model_id", "azure_speech_voice", "realtime_model",
         "call_retry_interval_minutes", "call_retry_max_attempts",
-        "turn_heuristic_enabled", "filler_phrases_enabled", "end_call_tool_enabled", "fast_reply_enabled",
+        "turn_heuristic_enabled", "turn_detection_method", "filler_phrases_enabled", "end_call_tool_enabled", "fast_reply_enabled",
         "vad_provider",
     }
     updates = {k: str(v) for k, v in body.items() if k in ALLOWED}
@@ -178,6 +178,7 @@ async def admin_system_status(current_user: dict = Depends(get_current_user)):
             "llm": effective_llm,
             "realtime_voice": cfg.get("realtime_voice"),
             "vad": cfg.get("vad_provider", "silero"),
+            "turn_detection_method": cfg.get("turn_detection_method", "heuristic"),
         },
     }
 

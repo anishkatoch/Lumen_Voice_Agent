@@ -59,6 +59,13 @@ DEFAULTS: dict[str, str] = {
     # cut off. "false" disables the extension outright, so every turn ends on
     # the plain silence timer alone. See app/voice/turn_heuristics.py.
     "turn_heuristic_enabled": "true",
+    # Which implementation turn_heuristic_enabled above actually runs:
+    # heuristic (default) is the keyword/punctuation check in
+    # app/voice/turn_heuristics.py; semantic calls a small LLM instead (see
+    # app/voice/semantic_turn_detection.py) to judge the transcript's meaning
+    # rather than matching words - slower (one extra model call) but catches
+    # unfinished thoughts the word list doesn't.
+    "turn_detection_method": "heuristic",   # heuristic | semantic
     # Spoken filler phrases ("let me check that for you") played while a call
     # is waiting on an actual knowledge-base lookup, so the caller doesn't
     # hear dead air. "false" turns this off for every agent, existing and
