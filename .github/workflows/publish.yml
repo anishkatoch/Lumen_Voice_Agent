@@ -73,7 +73,6 @@ jobs:
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
 
           git lfs install
-          git lfs track "*.wav"
 
           git remote add huggingface "https://anish0634:${HF_TOKEN}@huggingface.co/spaces/anish0634/Lumen_voiceAgents.git"
           git fetch huggingface main
@@ -83,7 +82,11 @@ jobs:
           # Build a new commit on top of whatever the Space already has, with this
           # repo's current file tree, so binary assets are staged through the LFS
           # filter instead of being pushed as raw blobs (Hugging Face rejects those).
+          # LFS tracking is set up only after switching onto hf-sync - doing it
+          # beforehand makes git see the working tree as locally modified relative
+          # to origin/main's index and refuses the branch switch below.
           git checkout -b hf-sync huggingface/main
+          git lfs track "*.wav"
           git rm -rf --quiet .
           git checkout "$SOURCE_SHA" -- .
           git add -A
