@@ -37,6 +37,9 @@ class AgentUpdate(BaseModel):
     meeting_instructions: Optional[str] = None
     end_call_tool_enabled: Optional[bool] = None
     smart_response_enabled: Optional[bool] = None
+    ambience_enabled: Optional[bool] = None
+    ambience_preset: Optional[str] = None
+    ambience_volume: Optional[int] = None
 
 class AgentFunctionCreate(BaseModel):
     name: str
@@ -112,6 +115,96 @@ async def delete_agent_route(agent_id: str, current_user: dict = Depends(get_cur
     if not agent or agent["user_id"] != current_user["sub"]:
         raise HTTPException(status_code=404, detail="Agent not found")
     await asyncio.to_thread(delete_agent, agent_id, current_user["sub"])
+
+@router.post("/api/agents/{agent_id}/ambience-upload", status_code=201)
+async def upload_agent_ambience(
+    agent_id: str,
+    file: UploadFile = File(...),
+    current_user: dict = Depends(get_current_user),
+):
+    """Uploads a custom looping ambience WAV for this agent - replaces any
+    previously uploaded one and switches ambience_preset to "custom" so the
+    agent starts using it immediately (see app/voice/ambience_service.py)."""
+    from app.agents.agent_repo import get_agent, update_agent
+    from app.voice.ambience_service import (
+        decode_uploaded_ambience_wav, upload_custom_ambience, delete_custom_ambience,
+        UnsupportedAmbienceAudio,
+    )
+
+    agent = await asyncio.to_thread(get_agent, agent_id)
+    if not agent or agent["user_id"] != current_user["sub"]:
+        raise HTTPException(status_code=404, detail="Agent not found")
+
+    fname = file.filename or ""
+    if not fname.lower().endswith(".wav"):
+        raise HTTPException(status_code=400, detail="Only WAV files are supported - export your sound as a 16-bit PCM WAV.")
+
+    file_bytes = await file.read()
+    if not file_bytes:
+        raise HTTPException(status_code=400, detail="File is empty.")
+    if len(file_bytes) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="File too large. Maximum 15 MB.")
+
+    try:
+        wav_bytes = await asyncio.to_thread(decode_uploaded_ambience_wav, file_bytes)
+    except UnsupportedAmbienceAudio as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    path = await asyncio.to_thread(upload_custom_ambience, agent_id, wav_bytes)
+
+    old_path = agent.get("ambience_custom_path")
+    updated = await asyncio.to_thread(
+        update_agent, agent_id, current_user["sub"],
+        ambience_custom_path=path, ambience_preset="custom",
+    )
+    if old_path and old_path != path:
+        asyncio.create_task(asyncio.to_thread(delete_custom_ambience, old_path))
+    return updated
+
+@router.delete("/api/agents/{agent_id}/ambience-upload", status_code=204)
+async def delete_agent_ambience(agent_id: str, current_user: dict = Depends(get_current_user)):
+    """Removes this agent's custom ambience sound and falls back to the
+    "office" preset (still off unless ambience_enabled is separately on)."""
+    from app.agents.agent_repo import get_agent, update_agent
+    from app.voice.ambience_service import delete_custom_ambience
+
+    agent = await asyncio.to_thread(get_agent, agent_id)
+    if not agent or agent["user_id"] != current_user["sub"]:
+        raise HTTPException(status_code=404, detail="Agent not found")
+
+    old_path = agent.get("ambience_custom_path")
+    await asyncio.to_thread(
+        update_agent, agent_id, current_user["sub"],
+        ambience_custom_path=None,
+        ambience_preset="office" if agent.get("ambience_preset") == "custom" else agent.get("ambience_preset"),
+    )
+    if old_path:
+        asyncio.create_task(asyncio.to_thread(delete_custom_ambience, old_path))
+
+@router.get("/api/agents/{agent_id}/ambience-preview")
+async def preview_agent_ambience(agent_id: str, preset: str = "office", current_user: dict = Depends(get_current_user)):
+    """Streams back raw WAV bytes for the browser to play as a preview of
+    `preset` - the dropdown's current (possibly unsaved) selection, not
+    necessarily what's persisted on the agent, so trying out a preset before
+    saving works too. "custom" always means this agent's own uploaded file."""
+    from fastapi import Response
+    from app.agents.agent_repo import get_agent
+    from app.voice.ambience_service import get_preset_preview_wav, get_custom_preview_wav
+
+    agent = await asyncio.to_thread(get_agent, agent_id)
+    if not agent or agent["user_id"] != current_user["sub"]:
+        raise HTTPException(status_code=404, detail="Agent not found")
+
+    if preset == "custom":
+        storage_path = agent.get("ambience_custom_path")
+        if not storage_path:
+            raise HTTPException(status_code=404, detail="No custom sound uploaded for this agent yet.")
+        wav_bytes = await asyncio.to_thread(get_custom_preview_wav, storage_path)
+    else:
+        wav_bytes = await asyncio.to_thread(get_preset_preview_wav, preset)
+    if not wav_bytes:
+        raise HTTPException(status_code=404, detail="Sound not found.")
+    return Response(content=wav_bytes, media_type="audio/wav")
 
 @router.get("/api/agents/{agent_id}/documents")
 async def list_agent_documents(agent_id: str, current_user: dict = Depends(get_current_user)):

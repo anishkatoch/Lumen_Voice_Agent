@@ -676,6 +676,9 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
     agent_sensitivity = float(agent.get("barge_in_sensitivity", VAD_BARGE_IN_SENSITIVITY))
     doc_ids = [d.strip() for d in docs.split(",") if d.strip()] if docs else []
 
+    from app.voice.ambience_service import build_ambience_loop, wrap_with_ambience
+    ambience_loop = build_ambience_loop(agent, sample_rate=16000)
+
     # Load active tool functions for this agent
     from app.agents.agent_repo import get_agent_functions
     _all_fns = await asyncio.to_thread(get_agent_functions, agent_id)
@@ -866,7 +869,7 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
         await manager.send_json(websocket, {"type": "state", "state": "SPEAKING"})
         await manager.send_json(websocket, {"type": "reply", "text": text})
         try:
-            async for chunk in text_to_speech_stream(text):
+            async for chunk in wrap_with_ambience(text_to_speech_stream(text), ambience_loop):
                 if session.state != AgentState.SPEAKING:
                     break
                 await manager.send_bytes(websocket, chunk)
@@ -941,7 +944,7 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                 session.barge_in_armed = False
                 await manager.send_json(websocket, {"type": "state", "state": "SPEAKING"})
                 if not is_text_only:
-                    async for chunk in text_to_speech_stream(text):
+                    async for chunk in wrap_with_ambience(text_to_speech_stream(text), ambience_loop):
                         if session.state != AgentState.SPEAKING:
                             break
                         await manager.send_bytes(websocket, chunk)
@@ -1082,7 +1085,7 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                         if not is_text_only:
                             t_tts = time.time()
                             n = 0
-                            async for chunk in text_to_speech_stream(sentence):
+                            async for chunk in wrap_with_ambience(text_to_speech_stream(sentence), ambience_loop):
                                 if session.state != AgentState.SPEAKING:
                                     break
                                 if n == 0:

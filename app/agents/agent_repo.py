@@ -242,6 +242,13 @@ def duplicate_agent(agent_id: str, user_id: str) -> dict:
         "meeting_instructions": src.get("meeting_instructions"),
         "end_call_tool_enabled": src.get("end_call_tool_enabled", True),
         "smart_response_enabled": src.get("smart_response_enabled", True),
+        "ambience_enabled": src.get("ambience_enabled", False),
+        "ambience_preset": src.get("ambience_preset", "office"),
+        "ambience_volume": src.get("ambience_volume", 20),
+        # Shares the same uploaded file (not copied) - storage objects are
+        # never mutated in place, only replaced at a fresh path on
+        # re-upload, so two agents reading the same path is harmless.
+        "ambience_custom_path": src.get("ambience_custom_path"),
     }).execute()
     if not result.data:
         raise RuntimeError("Failed to duplicate agent")
@@ -254,7 +261,14 @@ def update_agent(agent_id: str, user_id: str, **fields) -> dict:
                "selected_kb_doc_ids", "hr_instructions", "filler_phrases",
                "meeting_booking_enabled", "meeting_duration_minutes", "meeting_buffer_minutes",
                "meeting_timezone", "booking_hours_start", "booking_hours_end",
-               "meeting_instructions", "end_call_tool_enabled", "smart_response_enabled"}
+               "meeting_instructions", "end_call_tool_enabled", "smart_response_enabled",
+               "ambience_enabled", "ambience_preset", "ambience_volume",
+               # Not in AgentUpdate (app/routers/agents.py) - only the
+               # ambience-upload/delete routes ever pass this, after
+               # actually writing (or removing) the Storage object it
+               # points to. Letting it through the generic PUT would let a
+               # user point their agent at an arbitrary, unvalidated path.
+               "ambience_custom_path"}
     update = {k: v for k, v in fields.items() if k in allowed}
     update["updated_at"] = datetime.now(timezone.utc).isoformat()
     db = get_supabase()

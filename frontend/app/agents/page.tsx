@@ -103,6 +103,8 @@ function IconSprite() {
         <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 3v18" /><path d="M5 4h12l-2.5 4L17 12H5" /></symbol>
         <symbol id="i-message" viewBox="0 0 24 24"><path d="M4 4.8h16v11.4H8.6L4 20V4.8Z" /></symbol>
         <symbol id="i-send" viewBox="0 0 24 24"><path d="M21 3 10 14" /><path d="M21 3l-6.5 18-4-9-9-4Z" /></symbol>
+        <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4.5v15l13-7.5Z" /></symbol>
+        <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4.5" width="4.5" height="15" rx="1" /><rect x="13.5" y="4.5" width="4.5" height="15" rx="1" /></symbol>
       </defs>
     </svg>
   );
@@ -1359,6 +1361,98 @@ function AgentDetail({ agent, onBack, onUpdate, onDuplicate, onGoToKb, onGoToInt
   const [endCallToggling, setEndCallToggling] = useState(false);
   const [smartResponseEnabled, setSmartResponseEnabled] = useState(agent.smart_response_enabled ?? true);
   const [smartResponseToggling, setSmartResponseToggling] = useState(false);
+  const [ambienceEnabled, setAmbienceEnabled] = useState(agent.ambience_enabled ?? false);
+  const [ambiencePreset, setAmbiencePreset] = useState(agent.ambience_preset ?? "office");
+  const [ambienceVolume, setAmbienceVolume] = useState(agent.ambience_volume ?? 20);
+  const [ambienceCustomPath, setAmbienceCustomPath] = useState(agent.ambience_custom_path ?? null);
+  const [ambienceUploading, setAmbienceUploading] = useState(false);
+  const [ambienceUploadErr, setAmbienceUploadErr] = useState("");
+  const [ambiencePreviewPlaying, setAmbiencePreviewPlaying] = useState(false);
+  const [ambiencePreviewLoading, setAmbiencePreviewLoading] = useState(false);
+  const ambienceAudioRef = useRef<HTMLAudioElement | null>(null);
+  const ambiencePreviewUrlRef = useRef<string | null>(null);
+  const ambienceFileRef = useRef<HTMLInputElement>(null);
+
+  const stopAmbiencePreview = useCallback(() => {
+    if (ambienceAudioRef.current) {
+      ambienceAudioRef.current.pause();
+      ambienceAudioRef.current = null;
+    }
+    if (ambiencePreviewUrlRef.current) {
+      URL.revokeObjectURL(ambiencePreviewUrlRef.current);
+      ambiencePreviewUrlRef.current = null;
+    }
+    setAmbiencePreviewPlaying(false);
+  }, []);
+
+  // Stop playback (not just on unmount) whenever the selected sound changes -
+  // a stale preview of the previous preset/agent playing on is confusing.
+  useEffect(() => {
+    stopAmbiencePreview();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ambiencePreset]);
+  useEffect(() => () => stopAmbiencePreview(), [stopAmbiencePreview]);
+
+  // Live volume changes while a preview is already playing, instead of
+  // only taking effect on the next play.
+  useEffect(() => {
+    if (ambienceAudioRef.current) {
+      ambienceAudioRef.current.volume = Math.max(0, Math.min(100, ambienceVolume)) / 100;
+    }
+  }, [ambienceVolume]);
+
+  const toggleAmbiencePreview = async () => {
+    if (ambiencePreviewPlaying) {
+      stopAmbiencePreview();
+      return;
+    }
+    setAmbienceUploadErr("");
+    setAmbiencePreviewLoading(true);
+    try {
+      const blob = await API.previewAgentAmbience(agent.id, ambiencePreset);
+      const url = URL.createObjectURL(blob);
+      ambiencePreviewUrlRef.current = url;
+      const audioEl = new Audio(url);
+      audioEl.loop = true;
+      audioEl.volume = Math.max(0, Math.min(100, ambienceVolume)) / 100;
+      audioEl.onended = () => setAmbiencePreviewPlaying(false);
+      await audioEl.play();
+      ambienceAudioRef.current = audioEl;
+      setAmbiencePreviewPlaying(true);
+    } catch (e) {
+      setAmbienceUploadErr(e instanceof Error ? e.message : "Couldn't play preview.");
+    } finally {
+      setAmbiencePreviewLoading(false);
+    }
+  };
+
+  const handleAmbienceUploadFile = async (file: File) => {
+    setAmbienceUploadErr("");
+    setAmbienceUploading(true);
+    try {
+      const updated = await API.uploadAgentAmbience(agent.id, file);
+      setAmbienceCustomPath(updated.ambience_custom_path ?? null);
+      setAmbiencePreset("custom");
+      onUpdate(updated);
+    } catch (e) {
+      setAmbienceUploadErr(e instanceof Error ? e.message : "Upload failed.");
+    } finally {
+      setAmbienceUploading(false);
+    }
+  };
+
+  const handleRemoveCustomAmbience = async () => {
+    setAmbienceUploadErr("");
+    try {
+      await API.deleteAgentAmbience(agent.id);
+      const fallbackPreset = ambiencePreset === "custom" ? "office" : ambiencePreset;
+      setAmbienceCustomPath(null);
+      setAmbiencePreset(fallbackPreset);
+      onUpdate({ ...agent, ambience_custom_path: null, ambience_preset: fallbackPreset });
+    } catch (e) {
+      setAmbienceUploadErr(e instanceof Error ? e.message : "Couldn't remove custom sound.");
+    }
+  };
 
   useEffect(() => {
     setName(agent.name); setPrompt(agent.system_prompt ?? DEFAULT_SYSTEM_PROMPT);
@@ -1377,6 +1471,12 @@ function AgentDetail({ agent, onBack, onUpdate, onDuplicate, onGoToKb, onGoToInt
     setMeetingInstructions(agent.meeting_instructions ?? "");
     setEndCallEnabled(agent.end_call_tool_enabled ?? true);
     setSmartResponseEnabled(agent.smart_response_enabled ?? true);
+    setAmbienceEnabled(agent.ambience_enabled ?? false);
+    setAmbiencePreset(agent.ambience_preset ?? "office");
+    setAmbienceVolume(agent.ambience_volume ?? 20);
+    setAmbienceCustomPath(agent.ambience_custom_path ?? null);
+    setAmbienceUploadErr("");
+    stopAmbiencePreview();
     API.googleCalendarStatus()
       .then(s => { setCalendarConnected(s.connected); setCalendarEmail(s.email); })
       .catch(() => setCalendarConnected(null));
@@ -1469,6 +1569,9 @@ function AgentDetail({ agent, onBack, onUpdate, onDuplicate, onGoToKb, onGoToInt
         booking_hours_start: bookingStart || "09:00",
         booking_hours_end: bookingEnd || "21:00",
         meeting_instructions: meetingInstructions || null,
+        ambience_enabled: ambienceEnabled,
+        ambience_preset: ambiencePreset,
+        ambience_volume: Number(ambienceVolume),
       });
       onUpdate(updated); setSaveMsg("Saved"); pushToast("Agent saved");
       setTimeout(() => setSaveMsg(""), 2000);
@@ -1924,6 +2027,80 @@ Confident, not pushy
               placeholder={"Let me check that for you.\nOne moment, I'll look that up.\nGive me just a second."}
               style={{ fontFamily: "var(--font-mono)" }}
             />
+          </Section>
+
+          <Section title="Background ambience">
+            <div style={{ fontSize: 12, color: "var(--ink-muted)", marginBottom: 12 }}>
+              Plays a faint looping background sound under the agent&apos;s voice while it&apos;s
+              speaking (silent during the caller&apos;s turn), so calls feel less like a flat AI
+              voice. Works on phone calls and the browser widget.
+            </div>
+
+            <div className="field">
+              <label>Ambience</label>
+              <select className="select" value={ambienceEnabled ? "on" : "off"} onChange={e => setAmbienceEnabled(e.target.value === "on")}>
+                <option value="off">Disabled</option>
+                <option value="on">Enabled</option>
+              </select>
+            </div>
+
+            {ambienceEnabled && (
+              <>
+                <div className="field">
+                  <label>Sound</label>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                    <select className="select" value={ambiencePreset} onChange={e => setAmbiencePreset(e.target.value)} style={{ flex: 1 }}>
+                      <option value="office">Office chatter</option>
+                      <option value="call_center">Call center hum</option>
+                      <option value="keyboard_typing">Keyboard typing</option>
+                      {ambienceCustomPath && <option value="custom">Custom (uploaded)</option>}
+                    </select>
+                    <button type="button" className="btn btn-outline btn-sm" onClick={toggleAmbiencePreview} disabled={ambiencePreviewLoading}
+                      title="Preview this sound on its own (mixed much quieter under the agent's voice on real calls)">
+                      {ambiencePreviewLoading ? <Spinner /> : <Icon name={ambiencePreviewPlaying ? "pause" : "play"} size={14} />}
+                      {ambiencePreviewPlaying ? "Stop" : "Preview"}
+                    </button>
+                  </div>
+                  <div style={{ fontSize: 11.5, color: "var(--ink-muted)", marginTop: 4 }}>
+                    Preview plays the sound on its own at the volume below - on real calls it&apos;s mixed much
+                    quieter, under the agent&apos;s voice.
+                  </div>
+                </div>
+                <div className="field">
+                  <label>Volume ({ambienceVolume})</label>
+                  <input className="input" type="range" min={0} max={100} value={ambienceVolume}
+                    onChange={e => setAmbienceVolume(parseInt(e.target.value))} />
+                </div>
+
+                <div className="field">
+                  <label>Custom sound</label>
+                  {ambienceCustomPath ? (
+                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                      <span className="pill pill-success"><span className="dot" />Custom sound uploaded</span>
+                      <button type="button" className="link-btn" onClick={handleRemoveCustomAmbience}>Remove</button>
+                      <button type="button" className="link-btn" onClick={() => ambienceFileRef.current?.click()} disabled={ambienceUploading}>
+                        {ambienceUploading ? "Uploading..." : "Replace"}
+                      </button>
+                    </div>
+                  ) : (
+                    <button type="button" className="btn btn-outline btn-sm" onClick={() => ambienceFileRef.current?.click()} disabled={ambienceUploading}>
+                      {ambienceUploading ? <Spinner /> : <Icon name="upload" size={14} />}
+                      {ambienceUploading ? "Uploading..." : "Upload a WAV file"}
+                    </button>
+                  )}
+                  <input ref={ambienceFileRef} type="file" accept=".wav,audio/wav" style={{ display: "none" }}
+                    onChange={e => { const f = e.target.files?.[0]; if (f) handleAmbienceUploadFile(f); e.target.value = ""; }} />
+                  <div style={{ fontSize: 11.5, color: "var(--ink-muted)", marginTop: 4 }}>
+                    16-bit PCM WAV, 1-60 seconds (it loops continuously). Replaces the preset picker above
+                    once uploaded - pick &quot;Custom (uploaded)&quot; to use it, or any preset to switch back
+                    without losing the upload.
+                  </div>
+                  {ambienceUploadErr && (
+                    <div style={{ fontSize: 12.5, color: "var(--danger)", marginTop: 6 }}>{ambienceUploadErr}</div>
+                  )}
+                </div>
+              </>
+            )}
           </Section>
 
           <AgentPhoneNumbersSection agentId={agent.id} />

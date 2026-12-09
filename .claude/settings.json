@@ -4,7 +4,10 @@
       "ClaudeInChromeDomain(localhost:3000)",
       "mcp__claude-in-chrome__tabs_create_mcp",
       "ClaudeInChromeDomain(localhost:8004)",
-      "ClaudeInChromeDomain(localhost:3010)"
+      "ClaudeInChromeDomain(localhost:3010)",
+      "mcp__claude-in-chrome__select_browser",
+      "ClaudeInChromeDomain(localhost:8003)",
+      "ClaudeInChromeDomain(127.0.0.1:8003)"
     ]
   }
 }

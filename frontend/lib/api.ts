@@ -179,6 +179,27 @@ export const API = {
   deleteDocument: (agentId: string, docId: string) =>
     API.request<void>(`/api/agents/${agentId}/documents/${docId}`, { method: "DELETE" }),
 
+  // Agent background ambience
+  uploadAgentAmbience: (agentId: string, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return API.upload<Agent>(`/api/agents/${agentId}/ambience-upload`, fd);
+  },
+  deleteAgentAmbience: (agentId: string) =>
+    API.request<void>(`/api/agents/${agentId}/ambience-upload`, { method: "DELETE" }),
+  async previewAgentAmbience(agentId: string, preset: string): Promise<Blob> {
+    const token = typeof window !== "undefined" ? localStorage.getItem("access_token") : null;
+    const res = await fetch(`${BASE}/api/agents/${agentId}/ambience-preview?preset=${encodeURIComponent(preset)}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      let detail = `Preview failed (${res.status})`;
+      try { const d = await res.json(); detail = d.detail ?? detail; } catch { /* not JSON */ }
+      throw new Error(detail);
+    }
+    return res.blob();
+  },
+
   // Agent Functions
   agentFunctions: (agentId: string) =>
     API.request<AgentFunction[]>(`/api/agents/${agentId}/functions`),
@@ -386,6 +407,10 @@ export interface Agent {
   meeting_instructions?: string | null;
   end_call_tool_enabled?: boolean;
   smart_response_enabled?: boolean;
+  ambience_enabled?: boolean;
+  ambience_preset?: string;
+  ambience_volume?: number;
+  ambience_custom_path?: string | null;
   created_at: string;
   updated_at: string;
 }

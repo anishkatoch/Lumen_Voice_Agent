@@ -482,6 +482,7 @@ async def plivo_stream_endpoint(websocket: WebSocket):
     extra_system_context: str = ""
     greeting_override: str | None = None
     agent: dict | None = None
+    ambience_loop = None  # AmbienceLoop | None - built once _setup_call resolves the agent
     conversation_id: str | None = None
     _tool_functions: list = []
     _kb_documents: list = []  # docs search_knowledge_base may touch - see get_eligible_kb_documents
@@ -740,10 +741,11 @@ async def plivo_stream_endpoint(websocket: WebSocket):
         return full_rag or "No relevant information found in the knowledge base."
 
     async def _speak(text: str, gen: int):
+        from app.voice.ambience_service import wrap_with_ambience
         nonlocal is_speaking
         is_speaking = True
         try:
-            async for mulaw_chunk in text_to_speech_plivo(text):
+            async for mulaw_chunk in wrap_with_ambience(text_to_speech_plivo(text), ambience_loop, codec="mulaw"):
                 await _send_mulaw(mulaw_chunk)
         finally:
             if gen == _speech_gen:
@@ -1059,6 +1061,9 @@ async def plivo_stream_endpoint(websocket: WebSocket):
                 if not await _setup_call(query_params, plivo_call_uuid):
                     break
                 print(f"[Plivo] Call started - stream {stream_id}, agent {agent['name']}")
+
+                from app.voice.ambience_service import build_ambience_loop
+                ambience_loop = build_ambience_loop(agent, sample_rate=8000)
 
                 from app.admin.admin_config_service import get as get_admin_config
                 TURN_HEURISTIC_ENABLED = (await asyncio.to_thread(get_admin_config, "turn_heuristic_enabled")) != "false"

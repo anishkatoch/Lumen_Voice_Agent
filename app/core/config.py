@@ -83,6 +83,11 @@ HUGGINGFACE_API_KEY     = os.environ.get("HUGGINGFACE_API_KEY", "")
 
 # ─── Non-secrets from config.yaml ────────────────────────────────────
 STORAGE_BUCKET          = cfg("storage", "bucket", default="documents")
+# Per-agent uploaded background-ambience WAV files (app/voice/ambience_service.py)
+# - separate bucket from STORAGE_BUCKET above since these are binary audio
+# loops, not KB documents, and have their own lifecycle (one object per
+# upload, deleted when replaced or removed).
+AMBIENCE_STORAGE_BUCKET = cfg("storage", "ambience_bucket", default="agent-ambience")
 
 CORS_ORIGINS            = cfg("cors", "allowed_origins", default=[])
 
