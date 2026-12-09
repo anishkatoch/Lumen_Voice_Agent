@@ -69,5 +69,24 @@ jobs:
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+
+          git lfs install
+          git lfs track "*.wav"
+
           git remote add huggingface "https://anish0634:${HF_TOKEN}@huggingface.co/spaces/anish0634/Lumen_voiceAgents.git"
-          git push huggingface HEAD:main
+          git fetch huggingface main
+
+          SOURCE_SHA=$(git rev-parse HEAD)
+
+          # Build a new commit on top of whatever the Space already has, with this
+          # repo's current file tree, so binary assets are staged through the LFS
+          # filter instead of being pushed as raw blobs (Hugging Face rejects those).
+          git checkout -b hf-sync huggingface/main
+          git rm -rf --quiet .
+          git checkout "$SOURCE_SHA" -- .
+          git add -A
+          git commit -m "Sync $SOURCE_SHA to Hugging Face Space"
+
+          git push huggingface hf-sync:main
