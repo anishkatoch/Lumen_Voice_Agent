@@ -20,13 +20,18 @@ dependencies = [
     "websockets==13.1",
     "python-multipart==0.0.12",
     "aiofiles>=23.0",  # required by FastAPI StaticFiles
-    "torch>=2.0.0",
+    "torch==2.12.0",
+    # Pulled in transitively by transformers (via docling); pinned explicitly
+    # because its CPU build has to match the torch version exactly (see note
+    # by tool.uv.sources below) and the PyTorch CPU index only has 0.27.0,
+    # not 0.27.1.
+    "torchvision==0.27.0",
     "ten-vad>=1.0.6",
     "pyyaml>=6.0",
     "sqlalchemy>=2.0",
     "alembic>=1.13",
     "psycopg2-binary>=2.9",
-    "torchaudio",
+    "torchaudio==2.11.0",
     "pymupdf>=1.24.0",
     "python-docx>=1.1.0",
     "docling>=2.0.0",
@@ -47,3 +52,20 @@ dev = [
     "pytest-asyncio>=0.23",
     "pytest-mock>=3.14",
 ]
+
+# Nothing here runs on a GPU - the CUDA build of torch/torchaudio pulls in
+# several GB of unused Nvidia packages (cublas, cudnn, nvjitlink, ...). Pin
+# both to PyTorch's CPU-only wheel index instead. torchvision is pulled in
+# transitively (by transformers, via docling) but still needs to come from
+# the same index - its native extension is built against a specific torch
+# build and won't load against a torch from a different index (fails with
+# "operator torchvision::nms does not exist").
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu" }]
+torchaudio = [{ index = "pytorch-cpu" }]
+torchvision = [{ index = "pytorch-cpu" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
