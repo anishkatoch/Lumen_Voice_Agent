@@ -3781,22 +3781,33 @@ const HELP_TOPICS: HelpTopic[] = [
     id: "agents",
     icon: "grid",
     title: "Agents",
-    summary: "Build and manage the voice agents that answer your calls. Each agent has its own prompt, voice, and behavior.",
+    summary: "Build and manage the voice agents that answer your calls. Each agent has its own prompt, voice behavior, and call-handling rules.",
     steps: [
-      "Click \"New agent\" to create one, give it a name, and choose how it should behave.",
-      "Open an agent to edit its system prompt, custom functions, first words, filler phrases, and background ambience.",
-      "Turn an agent live or paused from its toggle - paused agents will not take calls.",
+      "Click \"New agent\" on this tab, give it a name, and pick a starting prompt template or write your own.",
+      "System prompt: describes the agent's personality and what it should handle. Use a template chip for a quick start, then edit freely.",
+      "Custom functions: \"End call\" lets the agent hang up on its own once the conversation is genuinely done, and \"Smart responses\" tunes answer length and follow-up questions - both on by default, and can be turned off. Add your own custom function (name, URL, method, parameters) for things like looking up an order or checking stock.",
+      "Knowledge base: pick documents from your Knowledge Base tab to attach, then write (or auto-suggest) instructions for how the agent should use them during a call.",
+      "First words: choose whether the agent speaks first with a custom opening line, or waits for the caller to speak first.",
+      "Filler phrases: short lines the agent says while it is looking something up, one per line, so there is no dead air on the call.",
+      "Background ambience: a faint looping sound under the agent's voice (silent while the caller is talking) - works on phone calls and the browser widget.",
+      "Meeting booking: turn this on to let the agent check Google Calendar and book meetings for callers. Connect Google Calendar in Integrations first, then set meeting length, buffer time, timezone, bookable hours, and any booking rules.",
+      "Phone numbers: attach a Twilio or Plivo number to this agent from its own Phone numbers section, or from the Phone Numbers tab.",
+      "Test it first: open the agent and use the Audio or Chat test dock to talk or type with it live, before ever putting it on a real phone number.",
+      "Toggle the agent live or paused any time - a paused agent stops taking calls immediately.",
     ],
   },
   {
     id: "knowledge-base",
     icon: "book",
     title: "Knowledge Base",
-    summary: "Your personal document library (PDF, DOCX, TXT). Upload reference material here, then attach it to specific agents.",
+    summary: "Your personal document library (PDF, DOCX, TXT). Upload reference material here, then attach it to whichever agents should use it.",
     steps: [
-      "Go to the Knowledge Base tab and drop a file in, or click to browse.",
-      "Open the agent that should use it, go to its \"Knowledge base\" section, and select the document(s) to attach.",
-      "Add instructions in that section telling the agent how to use the attached documents during a call.",
+      "Drop a file into the dropzone on this tab, or click it to browse. The page shows the per-file size limit and your total storage used.",
+      "Supported formats: PDF, DOCX, and TXT only.",
+      "A document you upload is private to your account and shared across all your agents - you choose per agent which documents it actually uses.",
+      "To use a document: open the agent, go to its \"Knowledge base\" section, click \"Choose documents...\" and select it from the list.",
+      "After selecting documents, add \"KB instructions\" telling the agent how to use them on a call, or click \"Suggest instructions\" to auto-generate a starting point from what you attached.",
+      "Delete a document from this tab any time - it is removed everywhere it was attached.",
     ],
   },
   {
@@ -3805,8 +3816,11 @@ const HELP_TOPICS: HelpTopic[] = [
     title: "Call Analytics",
     summary: "Every voice conversation your agents have had - outcomes, sentiment, and why calls failed when they did.",
     steps: [
-      "Open a call to see the full transcript and outcome.",
-      "Use this to spot agents that need a better prompt or more knowledge base coverage.",
+      "The top of the page shows total calls, completed calls, failed/busy/no-answer calls, and an overall success rate.",
+      "Filter by status (All, Completed, No conversation, Failed) or narrow to a single agent using the dropdown.",
+      "Click any call card to open its full transcript.",
+      "A failed call shows its failure reason right on the card, so you can see what went wrong without opening it.",
+      "Sentiment (and the dominant emotion, when detected) is shown per call - a quick way to spot an agent whose prompt or knowledge base needs work.",
     ],
   },
   {
@@ -3815,18 +3829,23 @@ const HELP_TOPICS: HelpTopic[] = [
     title: "Phone Numbers",
     summary: "Connect a real phone number to an agent so it can take calls.",
     steps: [
-      "Click \"Add Twilio number\" or add a Plivo number, and enter the account details.",
-      "Attach the number to the agent that should answer calls on it.",
+      "Click \"Add Twilio number\" (or add a Plivo number) and enter it in E.164 format, e.g. +12025550101, plus an optional friendly name.",
+      "Attach the number to an agent from the dropdown next to it - only live (active) agents appear in that list.",
+      "Set the call direction per number: inbound only, outbound only, both, or none (to free it up for another agent).",
+      "If you manage more than one Twilio or Plivo account, assign each number to the right account from its own dropdown.",
+      "Rename or delete a number any time from this list.",
     ],
   },
   {
     id: "integrations",
     icon: "zap",
     title: "Integrations",
-    summary: "Connect external services your agents can use on calls, such as Google Calendar for meeting booking.",
+    summary: "Connect external services your agents can use on calls - currently Google Calendar, for meeting booking.",
     steps: [
-      "Click Connect and sign in to the service.",
-      "Use \"Test\" to confirm the connection is working before relying on it in a live call.",
+      "Click Connect and sign in with the Google account your agents should check and book meetings on.",
+      "Click \"Test\" to confirm the connection works (it checks for busy slots in the next 24 hours) before relying on it in a live call.",
+      "Once connected, turn on \"Meeting booking\" in any agent's own section to let that agent book meetings on this calendar.",
+      "Disconnect any time - this deletes the stored access for that Google account from your records.",
     ],
   },
   {
@@ -3835,10 +3854,20 @@ const HELP_TOPICS: HelpTopic[] = [
     title: "Report an Issue",
     summary: "Found a bug or have feedback on an agent or call? Send it here - the team reviews every report.",
     steps: [
-      "Click \"New report\", pick an agent if it's related to one, and describe what happened.",
-      "Track the status (open / resolved) of past reports from this tab.",
+      "Click \"New report\" and choose the type: Issue (something broken) or Feedback (a suggestion or comment).",
+      "Pick the agent it relates to, if any, and describe what happened in as much detail as you can.",
+      "Each report is tracked as Open or Resolved, and the agent tag stays attached so you can see which agents get reported on most.",
     ],
   },
+];
+
+const QUICK_START: { title: string; detail: string }[] = [
+  { title: "Create an agent", detail: "Agents tab - New agent, then write or template a prompt." },
+  { title: "Give it knowledge", detail: "Knowledge Base tab - upload docs, then attach them on the agent." },
+  { title: "Connect a number", detail: "Phone Numbers tab - add a Twilio/Plivo number and attach the agent." },
+  { title: "Wire up integrations", detail: "Integrations tab - connect Google Calendar if the agent books meetings." },
+  { title: "Test it live", detail: "Open the agent and use the Audio/Chat test dock before going live." },
+  { title: "Go live and watch it", detail: "Toggle the agent live, then track calls in Call Analytics." },
 ];
 
 function HelpView({ onGoTo }: { onGoTo: (v: View) => void }) {
@@ -3847,26 +3876,58 @@ function HelpView({ onGoTo }: { onGoTo: (v: View) => void }) {
       <div className="view-head">
         <div>
           <h1 className="view-title">Help &amp; Guide</h1>
-          <p className="view-sub">What each tab does, and how to use it.</p>
+          <p className="view-sub">What each tab does, and how to use it - step by step.</p>
         </div>
       </div>
 
-      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        {HELP_TOPICS.map(topic => (
-          <div key={topic.id} className="card" style={{ padding: "16px 18px" }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 8 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <Icon name={topic.icon} />
-                <b style={{ fontSize: 14.5 }}>{topic.title}</b>
+      <div className="card" style={{ padding: "16px 18px", marginBottom: 16 }}>
+        <div style={{ fontSize: 12, fontWeight: 700, color: "var(--ink-faint)", textTransform: "uppercase", letterSpacing: 0.4, marginBottom: 12 }}>
+          Quick start - setting up your first agent
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
+          {QUICK_START.map((step, i) => (
+            <div key={step.title} style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+              <span style={{
+                width: 22, height: 22, borderRadius: "50%", background: "var(--accent-soft)", color: "var(--accent-strong)",
+                fontSize: 11.5, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", flex: "none", marginTop: 1,
+              }}>{i + 1}</span>
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 600, color: "var(--ink)" }}>{step.title}</div>
+                <div style={{ fontSize: 12, color: "var(--ink-muted)", lineHeight: 1.4, marginTop: 2 }}>{step.detail}</div>
               </div>
-              <button className="link-btn" onClick={() => onGoTo(topic.id)}>Open tab</button>
             </div>
-            <p style={{ fontSize: 13.5, color: "var(--ink)", lineHeight: 1.5, marginBottom: 10 }}>{topic.summary}</p>
-            <ul style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 4 }}>
+          ))}
+        </div>
+      </div>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        {HELP_TOPICS.map(topic => (
+          <div key={topic.id} className="card" style={{ padding: "18px 20px" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 10 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div className="stat-icon" style={{ width: 30, height: 30, background: "var(--accent-soft)", color: "var(--accent-strong)" }}>
+                  <Icon name={topic.icon} />
+                </div>
+                <b style={{ fontSize: 15 }}>{topic.title}</b>
+              </div>
+              <button className="link-btn" onClick={() => onGoTo(topic.id)}>Open tab <Icon name="chevron" size={11} style={{ display: "inline", verticalAlign: "-1px", transform: "rotate(-90deg)" }} /></button>
+            </div>
+            <p style={{ fontSize: 13.5, color: "var(--ink)", lineHeight: 1.55, marginBottom: 12, paddingLeft: 40 }}>{topic.summary}</p>
+
+            <div style={{ fontSize: 11.5, fontWeight: 700, color: "var(--ink-faint)", textTransform: "uppercase", letterSpacing: 0.4, marginBottom: 8, paddingLeft: 40 }}>
+              How to use it
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, paddingLeft: 40 }}>
               {topic.steps.map((step, i) => (
-                <li key={i} style={{ fontSize: 13, color: "var(--ink-muted)", lineHeight: 1.5 }}>{step}</li>
+                <div key={i} style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+                  <span style={{
+                    width: 19, height: 19, borderRadius: "50%", background: "var(--surface-2)", color: "var(--ink-2)",
+                    fontSize: 10.5, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", flex: "none", marginTop: 1,
+                  }}>{i + 1}</span>
+                  <span style={{ fontSize: 13, color: "var(--ink-muted)", lineHeight: 1.5 }}>{step}</span>
+                </div>
               ))}
-            </ul>
+            </div>
           </div>
         ))}
       </div>
