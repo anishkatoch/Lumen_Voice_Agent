@@ -1486,3 +1486,70 @@ Every Google Calendar/OAuth call (token exchange, token refresh, freeBusy lookup
 **Fix:**
 Added a module-level pooled `httpx.AsyncClient` (`_get_http_client()`), reused across every Calendar/OAuth call in the module, with timeouts passed per-request instead of fixed at client construction.
 **Files:** `app/integrations/google_calendar_service.py`
+
+---
+
+## 115. Meeting Assistant's Default Prompt Never Mentioned the Cancel/Reschedule Tools or Asking for a Topic
+
+**Problem:**
+The built-in "Meeting Assistant" agent could reschedule and cancel meetings via the `reschedule_meeting`/`cancel_meeting` tools (added separately, see #65's commit history), but its own system prompt still only described booking a brand-new meeting — it never told the model those tools existed, never asked the caller for a meeting topic, and the opening greeting only offered to "schedule something."
+
+**Root Cause:**
+`_DEFAULT_AGENTS`'s Meeting Assistant entry in `app/agents/agent_repo.py` was written before cancel/reschedule tools existed and was never updated when they were added — the Identity & Role block, Purpose line, and `first_message` all still described only the original booking-only flow.
+
+**Fix:**
+Rewrote the prompt to cover booking, rescheduling, and cancelling; added "a short topic for the meeting" to what's collected before calling `book_meeting`; updated the Purpose line and opening greeting to match. Default for newly seeded agents only — existing rows keep their current prompt.
+**Files:** `app/agents/agent_repo.py`
+
+---
+
+## 116. Emails Spelled Back at Normal Speaking Speed Were Easy to Mishear
+
+**Problem:**
+When confirming a caller's email address for a meeting booking/cancel/reschedule, the agent spelled it back letter by letter but at normal conversational speed, which TTS tends to run together — a caller could mishear a letter, confirm the wrong spelling without noticing, and get a calendar invite sent to the wrong address.
+
+**Fix:**
+Updated the booking/cancel/reschedule prompts and the `book_meeting`/`cancel_meeting` tool descriptions to tell the model to spell the email back slowly, one letter at a time, with a brief pause between each letter, before getting the caller's confirmation.
+**Files:** `app/agents/agent_repo.py`, `app/integrations/meeting_tools.py`
+
+---
+
+## 117. New `dynamic_ack_enabled` Admin Config Key Shipped Without a Default
+
+**Problem:**
+The dynamic acknowledgment feature (a freshly-generated spoken reaction at the start of every turn) wired `dynamic_ack_enabled` into the admin API, the Twilio/Plivo/browser routers, and the frontend toggle — but `admin_config_service.py`'s `DEFAULTS` dict never got an entry for it.
+
+**Root Cause:**
+The feature commit touched every call site that reads the key but missed adding it to `DEFAULTS` — the same class of gap as #58 (`KeyError: 'DB_HOST'`): any lookup with no explicit value saved anywhere had no known-good fallback to read instead.
+
+**Fix:**
+Added `"dynamic_ack_enabled": "false"` to `DEFAULTS`, off by default since the feature costs one extra LLM call on every single turn.
+**Files:** `app/admin/admin_config_service.py`
+
+---
+
+## 118. Hugging Face Deploy Rejected the New Ambience WAV Assets as Raw Git Blobs
+
+**Problem:**
+After adding the bundled ambience `.wav` files (background ambience feature), the Hugging Face Space deploy step started failing on every push.
+
+**Root Cause:**
+Hugging Face Spaces rejects binary files pushed as raw git blobs. The deploy workflow pushed GitHub's own history straight to the Space, including the commit that added the wav files as plain (non-LFS) blobs.
+
+**Fix:**
+Changed the deploy workflow to build a fresh commit on top of whatever the Space already has, with the wav files staged through the Git LFS filter, instead of pushing GitHub's raw history through directly.
+**Files:** `.github/workflows/publish.yml`
+
+---
+
+## 119. `git lfs track` Run Before the Branch Switch Made the Deploy Workflow Abort Its Own Checkout
+
+**Problem:**
+Right after #118's fix, the deploy workflow started failing again — this time aborting the checkout of the `hf-sync` branch itself, before any push was even attempted.
+
+**Root Cause:**
+`git lfs track "*.wav"` ran before switching to the `hf-sync` branch. Running it on `main` first rewrites `.gitattributes` there, which makes git see the current working tree as locally modified relative to the index — git refuses to check out another branch over uncommitted local changes, aborting the switch.
+
+**Fix:**
+Moved the `git lfs track` call to after the branch switch, where `main` hasn't touched the wav files yet and there's nothing for git to see as locally modified.
+**Files:** `.github/workflows/publish.yml`
