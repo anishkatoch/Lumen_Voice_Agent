@@ -72,7 +72,13 @@ jobs:
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
 
-          git lfs install
+          # --skip-smudge: checking out huggingface/main below is only to anchor
+          # the new commit - we rm -rf and rebuild from this repo's tree right
+          # after, so we never need the Space's actual LFS file contents, and
+          # fetching them has been unreliable (404s for objects that were never
+          # fully uploaded in an earlier run). Pushing new LFS content later is
+          # unaffected - that goes through the clean filter and lfs push, not smudge.
+          git lfs install --skip-smudge
 
           git remote add huggingface "https://anish0634:${HF_TOKEN}@huggingface.co/spaces/anish0634/Lumen_voiceAgents.git"
           git fetch huggingface main
