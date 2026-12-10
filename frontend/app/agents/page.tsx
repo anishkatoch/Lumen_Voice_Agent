@@ -105,6 +105,7 @@ function IconSprite() {
         <symbol id="i-send" viewBox="0 0 24 24"><path d="M21 3 10 14" /><path d="M21 3l-6.5 18-4-9-9-4Z" /></symbol>
         <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4.5v15l13-7.5Z" /></symbol>
         <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4.5" width="4.5" height="15" rx="1" /><rect x="13.5" y="4.5" width="4.5" height="15" rx="1" /></symbol>
+        <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M9.2 9.3a2.8 2.8 0 0 1 5.5.8c0 1.8-2.5 2-2.5 4" /><circle cx="12" cy="17.3" r="0.15" /></symbol>
       </defs>
     </svg>
   );
@@ -188,7 +189,7 @@ function useConsoleMode() {
    Navigation shell: Rail (desktop), TabBar (mobile), Topbar, Account modal
 --------------------------------------------------------------------------- */
 
-type View = "agents" | "knowledge-base" | "sessions" | "phone-numbers" | "integrations" | "feedback";
+type View = "agents" | "knowledge-base" | "sessions" | "phone-numbers" | "integrations" | "feedback" | "help";
 
 const NAV_ITEMS: { id: View; label: string; shortLabel: string; icon: string }[] = [
   { id: "agents", label: "Agents", shortLabel: "Agents", icon: "grid" },
@@ -197,6 +198,7 @@ const NAV_ITEMS: { id: View; label: string; shortLabel: string; icon: string }[]
   { id: "phone-numbers", label: "Phone Numbers", shortLabel: "Numbers", icon: "phone" },
   { id: "integrations", label: "Integrations", shortLabel: "Connect", icon: "zap" },
   { id: "feedback", label: "Report an Issue", shortLabel: "Feedback", icon: "flag" },
+  { id: "help", label: "Help & Guide", shortLabel: "Help", icon: "help" },
 ];
 
 function Rail({ view, onView, agentCount, userEmail, userName, onOpenAccount }: {
@@ -3763,6 +3765,116 @@ function FeedbackView({ agents }: { agents: Agent[] }) {
 }
 
 /* ---------------------------------------------------------------------------
+   Help & Guide view
+--------------------------------------------------------------------------- */
+
+interface HelpTopic {
+  id: View;
+  icon: string;
+  title: string;
+  summary: string;
+  steps: string[];
+}
+
+const HELP_TOPICS: HelpTopic[] = [
+  {
+    id: "agents",
+    icon: "grid",
+    title: "Agents",
+    summary: "Build and manage the voice agents that answer your calls. Each agent has its own prompt, voice, and behavior.",
+    steps: [
+      "Click \"New agent\" to create one, give it a name, and choose how it should behave.",
+      "Open an agent to edit its system prompt, custom functions, first words, filler phrases, and background ambience.",
+      "Turn an agent live or paused from its toggle - paused agents will not take calls.",
+    ],
+  },
+  {
+    id: "knowledge-base",
+    icon: "book",
+    title: "Knowledge Base",
+    summary: "Your personal document library (PDF, DOCX, TXT). Upload reference material here, then attach it to specific agents.",
+    steps: [
+      "Go to the Knowledge Base tab and drop a file in, or click to browse.",
+      "Open the agent that should use it, go to its \"Knowledge base\" section, and select the document(s) to attach.",
+      "Add instructions in that section telling the agent how to use the attached documents during a call.",
+    ],
+  },
+  {
+    id: "sessions",
+    icon: "activity",
+    title: "Call Analytics",
+    summary: "Every voice conversation your agents have had - outcomes, sentiment, and why calls failed when they did.",
+    steps: [
+      "Open a call to see the full transcript and outcome.",
+      "Use this to spot agents that need a better prompt or more knowledge base coverage.",
+    ],
+  },
+  {
+    id: "phone-numbers",
+    icon: "phone",
+    title: "Phone Numbers",
+    summary: "Connect a real phone number to an agent so it can take calls.",
+    steps: [
+      "Click \"Add Twilio number\" or add a Plivo number, and enter the account details.",
+      "Attach the number to the agent that should answer calls on it.",
+    ],
+  },
+  {
+    id: "integrations",
+    icon: "zap",
+    title: "Integrations",
+    summary: "Connect external services your agents can use on calls, such as Google Calendar for meeting booking.",
+    steps: [
+      "Click Connect and sign in to the service.",
+      "Use \"Test\" to confirm the connection is working before relying on it in a live call.",
+    ],
+  },
+  {
+    id: "feedback",
+    icon: "flag",
+    title: "Report an Issue",
+    summary: "Found a bug or have feedback on an agent or call? Send it here - the team reviews every report.",
+    steps: [
+      "Click \"New report\", pick an agent if it's related to one, and describe what happened.",
+      "Track the status (open / resolved) of past reports from this tab.",
+    ],
+  },
+];
+
+function HelpView({ onGoTo }: { onGoTo: (v: View) => void }) {
+  return (
+    <div className="view">
+      <div className="view-head">
+        <div>
+          <h1 className="view-title">Help &amp; Guide</h1>
+          <p className="view-sub">What each tab does, and how to use it.</p>
+        </div>
+      </div>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        {HELP_TOPICS.map(topic => (
+          <div key={topic.id} className="card" style={{ padding: "16px 18px" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 8 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <Icon name={topic.icon} />
+                <b style={{ fontSize: 14.5 }}>{topic.title}</b>
+              </div>
+              <button className="link-btn" onClick={() => onGoTo(topic.id)}>Open tab</button>
+            </div>
+            <p style={{ fontSize: 13.5, color: "var(--ink)", lineHeight: 1.5, marginBottom: 10 }}>{topic.summary}</p>
+            <ul style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 4 }}>
+              {topic.steps.map((step, i) => (
+                <li key={i} style={{ fontSize: 13, color: "var(--ink-muted)", lineHeight: 1.5 }}>{step}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------------------
    Main page
 --------------------------------------------------------------------------- */
 
@@ -3829,7 +3941,7 @@ export default function AgentsPage() {
 
   const crumbMap: Record<View, string> = {
     agents: "Agents", "knowledge-base": "Knowledge Base", sessions: "Call Analytics", "phone-numbers": "Phone Numbers",
-    integrations: "Integrations", feedback: "Report an Issue",
+    integrations: "Integrations", feedback: "Report an Issue", help: "Help & Guide",
   };
 
   const goTo = (v: View) => { setView(v); setSelectedAgent(null); setQuery(""); };
@@ -3866,6 +3978,7 @@ export default function AgentsPage() {
           {view === "phone-numbers" && <PhoneNumbersView agents={agents} />}
           {view === "integrations" && <IntegrationsView />}
           {view === "feedback" && <FeedbackView agents={agents} />}
+          {view === "help" && <HelpView onGoTo={goTo} />}
         </div>
       </div>
 
