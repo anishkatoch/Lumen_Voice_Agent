@@ -47,6 +47,7 @@ DEFAULTS: dict[str, str] = {
     "azure_openai_embedding_deployment":  "",  # overrides AZURE_OPENAI_EMBEDDING_DEPLOYMENT
     "azure_openai_transcribe_deployment": "",  # overrides AZURE_OPENAI_TRANSCRIBE_DEPLOYMENT
     "stt_model":           "",          # overrides STT_MODEL (Deepgram model, e.g. nova-2)
+    "stt_language":        "",          # overrides STT_LANGUAGE (Deepgram language, e.g. en-IN; "multi" needs stt_model=nova-3 for Hindi/English code-switching)
     "tts_elevenlabs_model_id": "",      # overrides TTS_MODEL_ID (ElevenLabs model, e.g. eleven_turbo_v2_5)
     "azure_speech_voice":  "",          # overrides AZURE_SPEECH_VOICE
     "realtime_model":      "",          # overrides REALTIME_MODEL

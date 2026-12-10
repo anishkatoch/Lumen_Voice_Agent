@@ -52,6 +52,7 @@ interface AdminConfig {
   azure_openai_embedding_deployment:  string;
   azure_openai_transcribe_deployment: string;
   stt_model:                string;
+  stt_language:             string;
   tts_elevenlabs_model_id:  string;
   azure_speech_voice:       string;
   realtime_model:           string;
@@ -96,7 +97,7 @@ interface SystemStatus {
   };
   active_pipeline: {
     voice_pipeline: string;
-    stt: string; tts: string;
+    stt: string; tts: string; stt_language: string;
     llm: { provider: string; model: string; note: string | null };
     realtime_voice: string;
     vad: string;
@@ -627,10 +628,23 @@ function ProvidersTab({ config, status, onSave }: {
                       Uses the OpenAI API key configured below under LLM.
                     </Notice>
                   ) : (
-                    <div style={{ marginTop: 14 }}>
+                    <div style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 10 }}>
                       <Field label="Deepgram model override" value={local.stt_model}
                         onChange={set("stt_model")} placeholder="nova-2"
                         hint="Leave empty to use the env/config.yaml default." />
+                      <RadioGroup label="Recognition language" value={local.stt_language || ""} onChange={set("stt_language")}
+                        options={[
+                          { value: "",       label: "Default (env/config.yaml)" },
+                          { value: "en-IN",  label: "English (India)" },
+                          { value: "hi",     label: "Hindi" },
+                          { value: "multi",  label: "Multi (code-switching, e.g. Hindi/English)" },
+                        ]} />
+                      {local.stt_language === "multi" && (
+                        <Notice>
+                          Code-switching mode needs Deepgram&apos;s nova-3 model - set the model override above to
+                          <code style={{ fontFamily: "var(--font-mono)" }}> nova-3</code> as well, or this will fail.
+                        </Notice>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1191,6 +1205,7 @@ function StatusTab() {
                   {ap.stt === "deepgram" ? "Deepgram (streaming)"
                     : ap.stt === "frontier_breaking_silence" ? "Breaking Silence (Frontier, streaming)"
                     : "OpenAI Whisper (batch)"}
+                  {ap.stt === "deepgram" && ap.stt_language ? ` · language: ${ap.stt_language}` : ""}
                 </div>
               </div>
             </div>

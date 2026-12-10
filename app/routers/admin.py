@@ -70,7 +70,7 @@ async def update_admin_config(request: Request, current_user: dict = Depends(get
         "user_kb_max_mb", "agent_kb_max_mb",
         "voice_pipeline", "realtime_voice",
         "azure_openai_deployment", "azure_openai_embedding_deployment", "azure_openai_transcribe_deployment",
-        "stt_model", "tts_elevenlabs_model_id", "azure_speech_voice", "realtime_model",
+        "stt_model", "stt_language", "tts_elevenlabs_model_id", "azure_speech_voice", "realtime_model",
         "call_retry_interval_minutes", "call_retry_max_attempts",
         "turn_heuristic_enabled", "turn_detection_method", "filler_phrases_enabled", "end_call_tool_enabled", "fast_reply_enabled",
         "dynamic_ack_enabled",
@@ -145,6 +145,7 @@ async def admin_system_status(current_user: dict = Depends(get_current_user)):
     from app.core.config import (
         AZURE_OPENAI_API_KEY, AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_DEPLOYMENT,
         OPENAI_API_KEY, DEEPGRAM_API_KEY, ELEVENLABS_API_KEY, FRONTIER_API_KEY,
+        STT_LANGUAGE,
     )
 
     cfg = get_all()
@@ -175,6 +176,7 @@ async def admin_system_status(current_user: dict = Depends(get_current_user)):
             # always uses OpenAI for both regardless of these, and realtime
             # has neither a separate STT nor TTS step at all.
             "stt": "openai_whisper" if cfg.get("voice_pipeline") == "openai_classic" else cfg.get("stt_provider"),
+            "stt_language": cfg.get("stt_language") or STT_LANGUAGE,
             "tts": "openai_tts" if cfg.get("voice_pipeline") == "openai_classic" else cfg.get("tts_provider"),
             "llm": effective_llm,
             "realtime_voice": cfg.get("realtime_voice"),

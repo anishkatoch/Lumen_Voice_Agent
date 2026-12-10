@@ -34,7 +34,7 @@ class StreamingTranscriber:
         from app.admin.admin_config_service import get as get_config
         options = LiveOptions(
             model=get_config("stt_model") or STT_MODEL,
-            language=STT_LANGUAGE,
+            language=get_config("stt_language") or STT_LANGUAGE,
             smart_format=True,
             punctuate=True,
             interim_results=True,
@@ -205,7 +205,7 @@ async def transcribe_audio(audio_bytes: bytes) -> str | None:
     client = DeepgramClient(api_key=DEEPGRAM_API_KEY)
     options = PrerecordedOptions(
         model=get_config("stt_model") or STT_MODEL,
-        language=STT_LANGUAGE,
+        language=get_config("stt_language") or STT_LANGUAGE,
         smart_format=True,
         punctuate=True,
     )
