@@ -88,13 +88,15 @@ jobs:
           # Build a new commit on top of whatever the Space already has, with this
           # repo's current file tree, so binary assets are staged through the LFS
           # filter instead of being pushed as raw blobs (Hugging Face rejects those).
-          # LFS tracking is set up only after switching onto hf-sync - doing it
-          # beforehand makes git see the working tree as locally modified relative
-          # to origin/main's index and refuses the branch switch below.
+          # LFS tracking must be (re)applied after the source tree is checked out,
+          # not before - the checkout below restores this repo's .gitattributes,
+          # which would otherwise overwrite whatever `lfs track` just wrote and
+          # silently drop *.wav/*.mp4 back to plain binary blobs. Add any other
+          # new binary extension here too, or it will hit the same rejection.
           git checkout -b hf-sync huggingface/main
-          git lfs track "*.wav"
           git rm -rf --quiet .
           git checkout "$SOURCE_SHA" -- .
+          git lfs track "*.wav" "*.mp4"
           git add -A
           git commit -m "Sync $SOURCE_SHA to Hugging Face Space"
 
