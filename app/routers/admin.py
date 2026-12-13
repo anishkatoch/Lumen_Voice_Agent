@@ -9,19 +9,37 @@ router = APIRouter(tags=["admin"])
 
 ADMIN_EMAIL = "katochaneesh@gmail.com"
 
-def _require_admin(current_user: dict) -> None:
-    if current_user.get("email") != ADMIN_EMAIL:
+def _is_super_admin(current_user: dict) -> bool:
+    return current_user.get("email") == ADMIN_EMAIL
+
+async def _is_admin(current_user: dict) -> bool:
+    if _is_super_admin(current_user):
+        return True
+    from app.admin.admin_access_repo import is_admin_granted
+    try:
+        return await asyncio.to_thread(is_admin_granted, current_user["sub"])
+    except Exception:
+        # Fail closed: a DB hiccup must deny a non-super-admin, not raise
+        # past this check into a 500 where the caller expects a plain 403.
+        return False
+
+async def _require_admin(current_user: dict) -> None:
+    if not await _is_admin(current_user):
         raise HTTPException(status_code=403, detail="Admin access required")
+
+def _require_super_admin(current_user: dict) -> None:
+    if not _is_super_admin(current_user):
+        raise HTTPException(status_code=403, detail="Only the main admin account can manage admin access")
 
 @router.get("/api/admin/kb-requests")
 async def admin_list_kb_requests(current_user: dict = Depends(get_current_user)):
-    _require_admin(current_user)
+    await _require_admin(current_user)
     from app.agents.agent_repo import get_kb_requests
     return await asyncio.to_thread(get_kb_requests)
 
 @router.post("/api/admin/kb-requests/{request_id}/approve")
 async def admin_approve_kb_request(request_id: str, current_user: dict = Depends(get_current_user)):
-    _require_admin(current_user)
+    await _require_admin(current_user)
     from app.agents.agent_repo import resolve_kb_request
     try:
         return await asyncio.to_thread(resolve_kb_request, request_id, current_user["sub"], True)
@@ -30,7 +48,7 @@ async def admin_approve_kb_request(request_id: str, current_user: dict = Depends
 
 @router.post("/api/admin/kb-requests/{request_id}/reject")
 async def admin_reject_kb_request(request_id: str, current_user: dict = Depends(get_current_user)):
-    _require_admin(current_user)
+    await _require_admin(current_user)
     from app.agents.agent_repo import resolve_kb_request
     try:
         return await asyncio.to_thread(resolve_kb_request, request_id, current_user["sub"], False)
@@ -39,30 +57,98 @@ async def admin_reject_kb_request(request_id: str, current_user: dict = Depends(
 
 @router.post("/api/admin/users/{user_id}/revoke-kb")
 async def admin_revoke_kb(user_id: str, current_user: dict = Depends(get_current_user)):
-    _require_admin(current_user)
+    await _require_admin(current_user)
     from app.agents.agent_repo import revoke_kb_permission
     await asyncio.to_thread(revoke_kb_permission, user_id)
     return {"status": "revoked", "user_id": user_id}
 
 @router.get("/api/admin/kb-users")
 async def admin_list_kb_users(current_user: dict = Depends(get_current_user)):
-    _require_admin(current_user)
+    await _require_admin(current_user)
     from app.agents.agent_repo import get_kb_permitted_users
     return await asyncio.to_thread(get_kb_permitted_users)
 
 @router.get("/api/admin/is-admin")
 async def check_is_admin(current_user: dict = Depends(get_current_user)):
-    return {"is_admin": current_user.get("email") == ADMIN_EMAIL}
+    return {
+        "is_admin": await _is_admin(current_user),
+        "is_super_admin": _is_super_admin(current_user),
+        "email": current_user.get("email"),
+    }
+
+@router.get("/api/admin/users")
+async def admin_list_users(current_user: dict = Depends(get_current_user)):
+    """Every user who has an account on the user portal (Supabase Auth),
+    with whether each one currently has admin-portal access, for the Admin
+    Access tab's grant/revoke list."""
+    await _require_admin(current_user)
+    from app.admin.admin_access_repo import list_admin_grants
+
+    def _fetch():
+        from app.core.database import get_supabase
+        db = get_supabase()
+        users = []
+        page = 1
+        while True:
+            batch = db.auth.admin.list_users(page=page, per_page=200)
+            if not batch:
+                break
+            users.extend(batch)
+            if len(batch) < 200:
+                break
+            page += 1
+        return users
+
+    users, grants = await asyncio.gather(
+        asyncio.to_thread(_fetch),
+        asyncio.to_thread(list_admin_grants),
+    )
+    granted_ids = {g["user_id"] for g in grants}
+    return [
+        {
+            "user_id": u.id,
+            "email": u.email or u.id,
+            "created_at": u.created_at.isoformat() if u.created_at else None,
+            "is_super_admin": u.email == ADMIN_EMAIL,
+            "is_admin": u.email == ADMIN_EMAIL or u.id in granted_ids,
+        }
+        for u in users
+    ]
+
+@router.post("/api/admin/users/{user_id}/grant-admin")
+async def admin_grant_admin(user_id: str, current_user: dict = Depends(get_current_user)):
+    """Only the main admin account can hand out admin access - a granted
+    admin cannot grant further admins, keeping a single owner of the list."""
+    _require_super_admin(current_user)
+    from app.core.database import get_supabase
+    from app.admin.admin_access_repo import grant_admin_access
+
+    def _lookup_email() -> str:
+        db = get_supabase()
+        user = db.auth.admin.get_user_by_id(user_id)
+        return user.user.email or user_id
+
+    email = await asyncio.to_thread(_lookup_email)
+    return await asyncio.to_thread(grant_admin_access, user_id, email, current_user["sub"])
+
+@router.post("/api/admin/users/{user_id}/revoke-admin")
+async def admin_revoke_admin(user_id: str, current_user: dict = Depends(get_current_user)):
+    _require_super_admin(current_user)
+    if user_id == current_user.get("sub"):
+        raise HTTPException(status_code=400, detail="Cannot revoke your own access")
+    from app.admin.admin_access_repo import revoke_admin_access
+    await asyncio.to_thread(revoke_admin_access, user_id)
+    return {"status": "revoked", "user_id": user_id}
 
 @router.get("/api/admin/config")
 async def get_admin_config(current_user: dict = Depends(get_current_user)):
-    _require_admin(current_user)
+    await _require_admin(current_user)
     from app.admin.admin_config_service import get_all
     return get_all()
 
 @router.put("/api/admin/config")
 async def update_admin_config(request: Request, current_user: dict = Depends(get_current_user)):
-    _require_admin(current_user)
+    await _require_admin(current_user)
     body = await request.json()
     ALLOWED = {
         "stt_provider", "tts_provider", "tts_elevenlabs_voice_id", "tts_openai_voice", "tts_openai_model",
@@ -89,7 +175,7 @@ async def admin_get_turn_heuristics(current_user: dict = Depends(get_current_use
     (app/voice/turn_heuristics.py) actually looks for right now - the
     built-in defaults, unless an admin override is saved below, so the
     panel never drifts out of sync with what a live call uses."""
-    _require_admin(current_user)
+    await _require_admin(current_user)
     from app.voice.turn_heuristics import _effective_words
     filler_words, connector_phrases, number_words = await asyncio.to_thread(_effective_words)
     return {
@@ -103,7 +189,7 @@ async def admin_update_turn_heuristics(request: Request, current_user: dict = De
     """Lets an admin add to or edit the turn-taking word/phrase lists without
     a redeploy. Each field is optional; an empty list reverts that field to
     app/voice/turn_heuristics.py's built-in defaults."""
-    _require_admin(current_user)
+    await _require_admin(current_user)
     body = await request.json()
     FIELDS = {
         "filler_words": "turn_heuristic_filler_words",
@@ -139,7 +225,7 @@ async def admin_system_status(current_user: dict = Depends(get_current_user)):
     which one will really handle the next call given the current admin config
     (e.g. Azure OpenAI silently taking over as primary when llm_provider is
     "openai" - this is otherwise invisible from the Providers tab)."""
-    _require_admin(current_user)
+    await _require_admin(current_user)
     import os
     from app.admin.admin_config_service import get_all
     from app.core.config import (
@@ -191,7 +277,7 @@ async def admin_list_elevenlabs_voices(current_user: dict = Depends(get_current_
     voices plus anything added to the account's Voice Library - so the admin
     can only ever pick a voice that won't fail mid-call for being outside the
     current plan."""
-    _require_admin(current_user)
+    await _require_admin(current_user)
     from app.core.config import ELEVENLABS_API_KEY
     if not ELEVENLABS_API_KEY:
         raise HTTPException(status_code=400, detail="ELEVENLABS_API_KEY is not configured")
@@ -224,7 +310,7 @@ async def admin_list_call_accounts(current_user: dict = Depends(get_current_user
     """Every account that has placed/received at least one call, for the
     Call Analytics account picker - call count, last activity, and email
     (resolved from Supabase Auth, since conversations only stores user_id)."""
-    _require_admin(current_user)
+    await _require_admin(current_user)
     from app.conversations.conversation_repo import list_call_accounts
     accounts = await asyncio.to_thread(list_call_accounts)
 
@@ -254,13 +340,13 @@ async def admin_list_call_accounts(current_user: dict = Depends(get_current_user
 
 @router.get("/api/admin/call-accounts/{user_id}/conversations")
 async def admin_list_account_conversations(user_id: str, current_user: dict = Depends(get_current_user)):
-    _require_admin(current_user)
+    await _require_admin(current_user)
     from app.conversations.conversation_repo import get_conversations
     return await asyncio.to_thread(get_conversations, user_id)
 
 @router.get("/api/admin/call-accounts/{user_id}/conversations/{conversation_id}/messages")
 async def admin_get_account_messages(user_id: str, conversation_id: str, current_user: dict = Depends(get_current_user)):
-    _require_admin(current_user)
+    await _require_admin(current_user)
     from app.conversations.conversation_repo import get_conversation_by_id
     from app.conversations.message_repo import get_conversation_history
     convo = await asyncio.to_thread(get_conversation_by_id, conversation_id)
@@ -270,7 +356,7 @@ async def admin_get_account_messages(user_id: str, conversation_id: str, current
 
 @router.get("/api/admin/call-accounts/{user_id}/conversations/{conversation_id}/qa")
 async def admin_get_account_conversation_qa(user_id: str, conversation_id: str, current_user: dict = Depends(get_current_user)):
-    _require_admin(current_user)
+    await _require_admin(current_user)
     from app.core.database import get_supabase
     db = get_supabase()
     convo = await asyncio.to_thread(
@@ -283,13 +369,13 @@ async def admin_get_account_conversation_qa(user_id: str, conversation_id: str, 
 
 @router.get("/api/admin/feedback")
 async def admin_list_feedback(current_user: dict = Depends(get_current_user)):
-    _require_admin(current_user)
+    await _require_admin(current_user)
     from app.feedback.feedback_repo import get_all_feedback
     return await asyncio.to_thread(get_all_feedback)
 
 @router.post("/api/admin/feedback/{feedback_id}/resolve")
 async def admin_resolve_feedback(feedback_id: str, current_user: dict = Depends(get_current_user)):
-    _require_admin(current_user)
+    await _require_admin(current_user)
     from app.feedback.feedback_repo import resolve_feedback
     try:
         return await asyncio.to_thread(resolve_feedback, feedback_id, current_user["sub"])
@@ -298,7 +384,7 @@ async def admin_resolve_feedback(feedback_id: str, current_user: dict = Depends(
 
 @router.post("/api/admin/feedback/{feedback_id}/reopen")
 async def admin_reopen_feedback(feedback_id: str, current_user: dict = Depends(get_current_user)):
-    _require_admin(current_user)
+    await _require_admin(current_user)
     from app.feedback.feedback_repo import reopen_feedback
     try:
         return await asyncio.to_thread(reopen_feedback, feedback_id)
@@ -311,6 +397,6 @@ async def admin_test_llm(current_user: dict = Depends(get_current_user)):
     chain (same resolution order a live call would use) and reports whether it
     actually works - this is what answers "I can't tell if my model is set up
     right" without needing to place a real voice call."""
-    _require_admin(current_user)
+    await _require_admin(current_user)
     from app.voice.llm_service import test_llm_connection
     return await test_llm_connection()

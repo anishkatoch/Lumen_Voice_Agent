@@ -4,11 +4,10 @@ import {
   Settings, Plug, HardDrive, KeyRound, LogOut, Check, X, RefreshCw,
   Eye, EyeOff, Loader2, Zap, Mic, Cpu, ChevronRight, CheckCircle2,
   XCircle, Activity, PlayCircle, Phone, ArrowLeft, Search, Clock,
-  Calendar, DollarSign, Flag,
+  Calendar, DollarSign, Flag, Users, ShieldCheck,
 } from "lucide-react";
 
 const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8004";
-const ADMIN_EMAIL = "katochaneesh@gmail.com";
 
 // ── Tiny API helpers ──────────────────────────────────────────────────────────
 function getToken() {
@@ -79,6 +78,12 @@ interface KbRequest {
 }
 interface KbUser { user_id: string; granted_at?: string | null; }
 
+interface IsAdminResponse { is_admin: boolean; is_super_admin: boolean; email: string; }
+interface PortalUser {
+  user_id: string; email: string; created_at: string | null;
+  is_super_admin: boolean; is_admin: boolean;
+}
+
 interface FeedbackItem {
   id: string; user_id: string; user_email: string;
   agent_id: string | null; agent_name: string | null;
@@ -144,13 +149,14 @@ interface AdminConversationQA {
   questions: { question: string; answered: boolean; answer: string | null }[];
 }
 
-type Tab = "providers" | "storage" | "kb" | "status" | "calls" | "feedback";
+type Tab = "providers" | "storage" | "kb" | "status" | "calls" | "feedback" | "access";
 const NAV_ITEMS: { id: Tab; label: string; icon: typeof Plug }[] = [
   { id: "providers", label: "Providers", icon: Plug },
   { id: "calls",     label: "Call Analytics", icon: Phone },
   { id: "status",    label: "System status", icon: Activity },
   { id: "storage",   label: "Storage",   icon: HardDrive },
   { id: "kb",        label: "KB Access", icon: KeyRound },
+  { id: "access",    label: "Admin Access", icon: Users },
   { id: "feedback",  label: "Feedback",  icon: Flag },
 ];
 
@@ -1057,6 +1063,90 @@ function KbAccessTab() {
   );
 }
 
+// ── Admin Access Tab ──────────────────────────────────────────────────────────
+function AdminAccessTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
+  const [users,   setUsers]   = useState<PortalUser[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busyId,  setBusyId]  = useState<string | null>(null);
+  const [search,  setSearch]  = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try { setUsers(await api<PortalUser[]>("/api/admin/users")); }
+    catch { /* ignore */ }
+    setLoading(false);
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  async function toggle(u: PortalUser) {
+    setBusyId(u.user_id);
+    try {
+      await api(`/api/admin/users/${u.user_id}/${u.is_admin ? "revoke-admin" : "grant-admin"}`, { method: "POST" });
+      await load();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  const filtered = search.trim()
+    ? users.filter(u => u.email.toLowerCase().includes(search.trim().toLowerCase()))
+    : users;
+
+  return (
+    <div>
+      <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 18 }}>
+        <div style={{ position: "relative", flex: 1, maxWidth: 320 }}>
+          <Search size={14} style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: "var(--ink-faint)" }} />
+          <input className="input" style={{ paddingLeft: 32 }} placeholder="Search by email…"
+            value={search} onChange={e => setSearch(e.target.value)} />
+        </div>
+        <button className="icon-btn" aria-label="Refresh" onClick={load}><RefreshCw size={15} /></button>
+      </div>
+
+      {!isSuperAdmin && (
+        <div className="card" style={{ padding: "12px 16px", marginBottom: 14, background: "var(--warning-soft)", borderColor: "var(--warning)" }}>
+          <p style={{ fontSize: 13, color: "var(--ink)" }}>Only the main admin account can grant or revoke admin access. You can view the list below.</p>
+        </div>
+      )}
+
+      {loading ? (
+        <p style={{ fontSize: 13.5, textAlign: "center", padding: "32px 0", color: "var(--ink-muted)" }}>Loading…</p>
+      ) : filtered.length === 0 ? (
+        <div className="empty"><p>No portal users found.</p></div>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {filtered.map(u => (
+            <div key={u.user_id} className="card" style={{ padding: "12px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <span className="av">{u.email[0]?.toUpperCase()}</span>
+                <div>
+                  <p style={{ fontSize: 13.5, fontWeight: 600, color: "var(--ink)" }}>{u.email}</p>
+                  {u.created_at && <p style={{ fontSize: 12, color: "var(--ink-muted)", marginTop: 2 }}>Joined {new Date(u.created_at).toLocaleDateString()}</p>}
+                </div>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                {u.is_super_admin ? (
+                  <span className="pill pill-accent"><ShieldCheck size={12} style={{ marginRight: 4 }} />Main admin</span>
+                ) : u.is_admin ? (
+                  <span className="pill pill-success">Admin</span>
+                ) : null}
+                {!u.is_super_admin && isSuperAdmin && (
+                  <button className={`btn btn-sm ${u.is_admin ? "btn-danger" : "btn-success"}`}
+                    disabled={busyId === u.user_id} onClick={() => toggle(u)}>
+                    {busyId === u.user_id ? <Loader2 size={13} style={{ animation: "lc-spin .7s linear infinite" }} /> : null}
+                    {u.is_admin ? "Revoke access" : "Give access"}
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Feedback Tab ──────────────────────────────────────────────────────────────
 function FeedbackTab() {
   const [items, setItems] = useState<FeedbackItem[]>([]);
@@ -1600,13 +1690,21 @@ export default function AdminPage() {
   const [config,    setConfig]    = useState<AdminConfig | null>(null);
   const [status,    setStatus]    = useState<SystemStatus | null>(null);
   const [tab, setTab] = useState<Tab>("providers");
+  const [sessionEmail, setSessionEmail] = useState("");
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
 
   // Check existing token on mount
   useEffect(() => {
     const token = getToken();
     if (!token) { setCheckDone(true); return; }
-    api<AdminConfig>("/api/admin/config")
-      .then(cfg => { setConfig(cfg); setLoggedIn(true); api<SystemStatus>("/api/admin/status").then(setStatus).catch(() => {}); })
+    api<IsAdminResponse>("/api/admin/is-admin")
+      .then(async me => {
+        if (!me.is_admin) return;
+        setSessionEmail(me.email); setIsSuperAdmin(me.is_super_admin);
+        const cfg = await api<AdminConfig>("/api/admin/config");
+        setConfig(cfg); setLoggedIn(true);
+        api<SystemStatus>("/api/admin/status").then(setStatus).catch(() => {});
+      })
       .catch(() => { /* not admin or expired */ })
       .finally(() => setCheckDone(true));
   }, []);
@@ -1620,11 +1718,14 @@ export default function AdminPage() {
         "/auth/signin",
         { method: "POST", body: JSON.stringify({ email: email.trim(), password }) }
       );
-      if (res.user.email !== ADMIN_EMAIL) {
-        setLoginErr("Access denied — not the admin account.");
+      localStorage.setItem("access_token", res.access_token);
+      const me = await api<IsAdminResponse>("/api/admin/is-admin");
+      if (!me.is_admin) {
+        localStorage.removeItem("access_token");
+        setLoginErr("Access denied — this account does not have admin access.");
         return;
       }
-      localStorage.setItem("access_token", res.access_token);
+      setSessionEmail(me.email); setIsSuperAdmin(me.is_super_admin);
       const cfg = await api<AdminConfig>("/api/admin/config");
       setConfig(cfg);
       setLoggedIn(true);
@@ -1641,6 +1742,7 @@ export default function AdminPage() {
     setLoggedIn(false);
     setConfig(null);
     setStatus(null);
+    setSessionEmail(""); setIsSuperAdmin(false);
   }
 
   async function saveConfig(updates: Partial<AdminConfig>) {
@@ -1701,6 +1803,7 @@ export default function AdminPage() {
     status:    { title: "System status",      sub: "What's actually configured and what the next call will use." },
     storage:   { title: "Storage limits",     sub: "Set how much document storage users and agents can use." },
     kb:        { title: "Knowledge base access", sub: "Review requests and manage who can use the global Knowledge Base." },
+    access:    { title: "Admin access", sub: "Every portal user, and who currently has admin access." },
     feedback:  { title: "Feedback & issues", sub: "Issues reported and feedback shared by users from the console." },
   };
 
@@ -1725,10 +1828,10 @@ export default function AdminPage() {
         </nav>
         <div className="rail-foot">
           <div className="account-row">
-            <span className="av">{ADMIN_EMAIL[0]?.toUpperCase()}</span>
+            <span className="av">{sessionEmail[0]?.toUpperCase()}</span>
             <span className="meta">
-              <span className="name">Admin</span>
-              <span className="mail">{ADMIN_EMAIL}</span>
+              <span className="name">{isSuperAdmin ? "Main admin" : "Admin"}</span>
+              <span className="mail">{sessionEmail}</span>
             </span>
           </div>
           <button className="btn btn-ghost btn-sm btn-block" onClick={handleSignOut}>
@@ -1765,6 +1868,7 @@ export default function AdminPage() {
             {tab === "calls" && <CallAnalyticsTab />}
             {tab === "status" && <StatusTab />}
             {tab === "kb" && <KbAccessTab />}
+            {tab === "access" && <AdminAccessTab isSuperAdmin={isSuperAdmin} />}
             {tab === "feedback" && <FeedbackTab />}
           </div>
         </div>
