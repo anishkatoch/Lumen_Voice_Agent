@@ -102,9 +102,10 @@ async def add_phone_number(
         token = settings.get("auth_token", "")
         base = (settings.get("webhook_base_url") or "").strip()
         if sid and token and base:
-            asyncio.create_task(configure_number_webhook(
+            _webhook_task = asyncio.create_task(configure_number_webhook(
                 current_user["sub"], number["id"], sid, token, base
             ))
+            _webhook_task.add_done_callback(lambda t: log_task_exception(t, "Twilio"))
         return _pop_direction_warning(number)
     except RuntimeError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -198,9 +199,10 @@ async def update_twilio_settings_route(
     sid = body.account_sid or ""
     base = (body.webhook_base_url or "").strip()
     if sid and auth_token and base:
-        asyncio.create_task(configure_all_user_numbers(
+        _webhook_task = asyncio.create_task(configure_all_user_numbers(
             current_user["sub"], sid, auth_token, base
         ))
+        _webhook_task.add_done_callback(lambda t: log_task_exception(t, "Twilio"))
     return saved
 
 def _mask_twilio_account(account: dict) -> dict:
@@ -252,9 +254,10 @@ async def update_twilio_account_route(
         token = account.get("auth_token") or ""
         base = (account.get("webhook_base_url") or "").strip()
         if sid and token and base:
-            asyncio.create_task(configure_numbers_for_account(
+            _webhook_task = asyncio.create_task(configure_numbers_for_account(
                 current_user["sub"], account_id, bool(account.get("is_default")), sid, token, base
             ))
+            _webhook_task.add_done_callback(lambda t: log_task_exception(t, "Twilio"))
         return _mask_twilio_account(account)
     except RuntimeError as e:
         raise HTTPException(status_code=404, detail=str(e))

@@ -1,6 +1,7 @@
 import asyncio
 from deepgram import DeepgramClient, PrerecordedOptions, LiveOptions, LiveTranscriptionEvents
 from app.core.config import DEEPGRAM_API_KEY, STT_MODEL, STT_LANGUAGE, STT_TIMEOUT, DEEPGRAM_ENDPOINTING_MS
+from app.telephony.shared import log_task_exception
 
 
 class StreamingTranscriber:
@@ -134,7 +135,8 @@ class StreamingTranscriber:
                     print("[Deepgram Stream] Finalize flush timed out - using transcript so far")
                 except Exception as e:
                     print(f"[Deepgram Stream] Finalize failed (non-fatal): {e}")
-            asyncio.create_task(self._close_connection(conn))
+            _close_task = asyncio.create_task(self._close_connection(conn))
+            _close_task.add_done_callback(lambda t: log_task_exception(t, "Deepgram"))
         result = self._transcript.strip()
         if result:
             print(f"[Deepgram] Live transcript: {result}")

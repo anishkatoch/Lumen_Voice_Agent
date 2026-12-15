@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 
 from app.auth.dependencies import get_current_user
+from app.telephony.shared import log_task_exception
 
 router = APIRouter(tags=["agents"])
 
@@ -158,7 +159,8 @@ async def upload_agent_ambience(
         ambience_custom_path=path, ambience_preset="custom",
     )
     if old_path and old_path != path:
-        asyncio.create_task(asyncio.to_thread(delete_custom_ambience, old_path))
+        _cleanup_task = asyncio.create_task(asyncio.to_thread(delete_custom_ambience, old_path))
+        _cleanup_task.add_done_callback(lambda t: log_task_exception(t, "Ambience cleanup"))
     return updated
 
 @router.delete("/api/agents/{agent_id}/ambience-upload", status_code=204)
@@ -179,7 +181,8 @@ async def delete_agent_ambience(agent_id: str, current_user: dict = Depends(get_
         ambience_preset="office" if agent.get("ambience_preset") == "custom" else agent.get("ambience_preset"),
     )
     if old_path:
-        asyncio.create_task(asyncio.to_thread(delete_custom_ambience, old_path))
+        _cleanup_task = asyncio.create_task(asyncio.to_thread(delete_custom_ambience, old_path))
+        _cleanup_task.add_done_callback(lambda t: log_task_exception(t, "Ambience cleanup"))
 
 @router.get("/api/agents/{agent_id}/ambience-preview")
 async def preview_agent_ambience(agent_id: str, preset: str = "office", current_user: dict = Depends(get_current_user)):
@@ -283,7 +286,8 @@ async def upload_agent_document(
             print(f"[Agent Doc] Processed {fname}: {count} chunks")
         except Exception as e:
             print(f"[Agent Doc] Processing failed for {fname}: {e}")
-    asyncio.create_task(_process())
+    _process_task = asyncio.create_task(_process())
+    _process_task.add_done_callback(lambda t: log_task_exception(t, "Agent doc processing"))
 
     return {**doc, "chunk_processing": "background"}
 

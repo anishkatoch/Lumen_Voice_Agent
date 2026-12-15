@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.auth.dependencies import get_current_user
 from app.core.config import WEBHOOK_SECRET, STORAGE_BUCKET
+from app.telephony.shared import log_task_exception
 
 router = APIRouter(tags=["ingest"])
 
@@ -70,6 +71,7 @@ async def new_document_webhook(payload: dict, request: Request):
             await ingest_document(file_name)
         except Exception as e:
             print(f"[Webhook] Ingest failed for {file_name}: {e}")
-    asyncio.create_task(_ingest_task())
+    _ingest_task_handle = asyncio.create_task(_ingest_task())
+    _ingest_task_handle.add_done_callback(lambda t: log_task_exception(t, "Ingest webhook"))
     print(f"[Webhook] Queued ingestion for: {file_name}")
     return {"status": "processing", "file": file_name}

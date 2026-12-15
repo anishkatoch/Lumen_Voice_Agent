@@ -10,6 +10,7 @@ from app.core.config import (
     VAD_SENSITIVITY, VAD_BARGE_IN_SENSITIVITY, VAD_SILENCE_LIMIT, VAD_MIN_SPEECH,
     MEMORY_UPDATE_EVERY, TURN_HEURISTIC_ENABLED, TURN_DETECTION_METHOD,
 )
+from app.telephony.shared import log_task_exception
 from app.voice.turn_heuristics import check_turn_unfinished
 
 # Phone pipelines (telephony_twilio.py / telephony_plivo.py) already grant a
@@ -97,7 +98,8 @@ async def websocket_endpoint(websocket: WebSocket, token: str):
         "Hello! I'm here and listening. How can I assist you?",
         "Hey, good to have you here! What's on your mind?",
     ]
-    asyncio.create_task(speak_greeting(random.choice(_greetings)))
+    _greeting_task = asyncio.create_task(speak_greeting(random.choice(_greetings)))
+    _greeting_task.add_done_callback(lambda t: log_task_exception(t, "Browser greeting"))
 
     async def run_pipeline(pcm_bytes: bytes, sr: int = 16000, transcript_override: str | None = None, dg_stream=None):
         try:
@@ -135,7 +137,8 @@ async def websocket_endpoint(websocket: WebSocket, token: str):
                     await asyncio.to_thread(save_message, conversation_id, user_id, "user", transcript)
                 except Exception as e:
                     print(f"[WS] Failed to save user message: {e}")
-            asyncio.create_task(_save_user_msg())
+            _save_user_task = asyncio.create_task(_save_user_msg())
+            _save_user_task.add_done_callback(lambda t: log_task_exception(t, "Browser"))
             rag_context = format_rag_context(rag_chunks)
             long_term_memory = _memory_cache["summary"]  # use cached memory - no DB hit
             print(f"[Timing] RAG+History fetch: {time.time()-t1:.2f}s")
@@ -183,6 +186,7 @@ async def websocket_endpoint(websocket: WebSocket, token: str):
 
             except asyncio.CancelledError:
                 session.state = AgentState.LISTENING
+                raise
 
             full_reply = " ".join(full_reply_parts)
             if full_reply:
@@ -192,7 +196,8 @@ async def websocket_endpoint(websocket: WebSocket, token: str):
                         await asyncio.to_thread(save_message, conversation_id, user_id, "assistant", reply)
                     except Exception as e:
                         print(f"[WS] Failed to save assistant message: {e}")
-                asyncio.create_task(_save_assistant_msg())
+                _save_assistant_task = asyncio.create_task(_save_assistant_msg())
+                _save_assistant_task.add_done_callback(lambda t: log_task_exception(t, "Browser"))
             session.message_count += 1
             print(f"[Timing] Total LLM+TTS: {time.time()-t2:.2f}s")
 
@@ -212,7 +217,8 @@ async def websocket_endpoint(websocket: WebSocket, token: str):
                 await manager.send_json(websocket, {"type": "stop_audio"})
 
             if session.message_count % MEMORY_UPDATE_EVERY == 0:
-                asyncio.create_task(update_memory(user_id, conversation_id))
+                _memory_task = asyncio.create_task(update_memory(user_id, conversation_id))
+                _memory_task.add_done_callback(lambda t: log_task_exception(t, "Browser"))
 
         except Exception as e:
             print(f"[WS] Pipeline error: {e}")
@@ -338,12 +344,14 @@ async def websocket_endpoint(websocket: WebSocket, token: str):
                                     full_audio = b"".join(trimmed)
                                     print(f"[VAD] Trimmed audio: {len(full_audio)}B")
                                     session.state = AgentState.PROCESSING
-                                    asyncio.create_task(run_pipeline(full_audio, sample_rate, dg_stream=_dg_stream))
+                                    _pipeline_task = asyncio.create_task(run_pipeline(full_audio, sample_rate, dg_stream=_dg_stream))
+                                    _pipeline_task.add_done_callback(lambda t: log_task_exception(t, "Browser"))
                                     _dg_stream = None
                                 else:
                                     print("[VAD] Too short, discarding")
                                     if _dg_stream:
-                                        asyncio.create_task(_dg_stream.finish())
+                                        _finish_task = asyncio.create_task(_dg_stream.finish())
+                                        _finish_task.add_done_callback(lambda t: log_task_exception(t, "Browser"))
                                         _dg_stream = None
                                     session.state = AgentState.LISTENING
                                     await manager.send_json(websocket, {"type": "state", "state": "LISTENING"})
@@ -376,7 +384,8 @@ async def websocket_endpoint(websocket: WebSocket, token: str):
                             session.state = AgentState.PROCESSING
                             await manager.send_json(websocket, {"type": "state", "state": "PROCESSING"})
                             await manager.send_json(websocket, {"type": "transcript", "text": text})
-                            asyncio.create_task(run_pipeline(b"", sample_rate, transcript_override=text))
+                            _text_pipeline_task = asyncio.create_task(run_pipeline(b"", sample_rate, transcript_override=text))
+                            _text_pipeline_task.add_done_callback(lambda t: log_task_exception(t, "Browser"))
                 except json.JSONDecodeError:
                     pass
 
@@ -895,7 +904,8 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
             f"Hey, good to have you here! I'm {agent['name']}. How can I assist you?",
         ]
         greeting_text = agent.get("first_message") or random.choice(_agent_greetings)
-        asyncio.create_task(speak_agent_greeting(greeting_text))
+        _agent_greeting_task = asyncio.create_task(speak_agent_greeting(greeting_text))
+        _agent_greeting_task.add_done_callback(lambda t: log_task_exception(t, "Browser agent"))
 
     async def run_agent_pipeline(pcm_bytes: bytes, sr: int = 16000,
                                  transcript_override: str | None = None, dg_stream=None):
@@ -1047,7 +1057,8 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
             gather_results = await asyncio.gather(*gather_tasks)
             session_history = gather_results[0]
             user_kb_chunks = gather_results[1] if has_eager_kb else []
-            asyncio.create_task(asyncio.to_thread(save_message, conversation_id, user_id, "user", transcript))
+            _save_user_task = asyncio.create_task(asyncio.to_thread(save_message, conversation_id, user_id, "user", transcript))
+            _save_user_task.add_done_callback(lambda t: log_task_exception(t, "Browser agent"))
 
             rag_context = format_user_kb_context(user_kb_chunks)
             long_term_memory = _memory_cache["summary"]
@@ -1096,6 +1107,7 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                             await manager.send_json(websocket, {"type": "sentence_end"})
                 except asyncio.CancelledError:
                     session.state = AgentState.LISTENING
+                    raise
 
             try:
                 if _tool_functions:
@@ -1212,13 +1224,15 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                     )
             except asyncio.CancelledError:
                 session.state = AgentState.LISTENING
+                raise
             finally:
                 _cancel_retrieval_filler()
 
             full_reply = " ".join(full_reply_parts).strip()
             if full_reply:
                 await manager.send_json(websocket, {"type": "reply", "text": full_reply})
-                asyncio.create_task(asyncio.to_thread(save_message, conversation_id, user_id, "assistant", full_reply))
+                _save_assistant_task = asyncio.create_task(asyncio.to_thread(save_message, conversation_id, user_id, "assistant", full_reply))
+                _save_assistant_task.add_done_callback(lambda t: log_task_exception(t, "Browser agent"))
             session.message_count += 1
 
             if session.state == AgentState.SPEAKING:
@@ -1237,7 +1251,8 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                 await manager.send_json(websocket, {"type": "stop_audio"})
 
             if session.message_count % MEMORY_UPDATE_EVERY == 0:
-                asyncio.create_task(_update_agent_memory(user_id, conversation_id))
+                _memory_task = asyncio.create_task(_update_agent_memory(user_id, conversation_id))
+                _memory_task.add_done_callback(lambda t: log_task_exception(t, "Browser agent"))
 
         except Exception as e:
             if _retrieval_filler_task and not _retrieval_filler_task.done():
@@ -1378,11 +1393,13 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                                     trimmed = speech_buffer[:speech_chunks + 1]
                                     full_audio = b"".join(trimmed)
                                     session.state = AgentState.PROCESSING
-                                    asyncio.create_task(run_agent_pipeline(full_audio, sample_rate, dg_stream=_dg_stream))
+                                    _pipeline_task = asyncio.create_task(run_agent_pipeline(full_audio, sample_rate, dg_stream=_dg_stream))
+                                    _pipeline_task.add_done_callback(lambda t: log_task_exception(t, "Browser agent"))
                                     _dg_stream = None
                                 else:
                                     if _dg_stream:
-                                        asyncio.create_task(_dg_stream.finish())
+                                        _finish_task = asyncio.create_task(_dg_stream.finish())
+                                        _finish_task.add_done_callback(lambda t: log_task_exception(t, "Browser agent"))
                                         _dg_stream = None
                                     session.state = AgentState.LISTENING
                                     await manager.send_json(websocket, {"type": "state", "state": "LISTENING"})
@@ -1421,7 +1438,8 @@ async def agent_websocket_endpoint(websocket: WebSocket, agent_id: str, token: s
                             session.state = AgentState.PROCESSING
                             await manager.send_json(websocket, {"type": "state", "state": "PROCESSING"})
                             await manager.send_json(websocket, {"type": "transcript", "text": text})
-                            asyncio.create_task(run_agent_pipeline(b"", sample_rate, transcript_override=text))
+                            _text_pipeline_task = asyncio.create_task(run_agent_pipeline(b"", sample_rate, transcript_override=text))
+                            _text_pipeline_task.add_done_callback(lambda t: log_task_exception(t, "Browser agent"))
                 except json.JSONDecodeError:
                     pass
 

@@ -345,10 +345,7 @@ def schedule_end_call(set_requested) -> "asyncio.Task":
     own receive loop and its own caller-speech detection to cancel this
     against; only the delay/cancel mechanics are shared here."""
     async def _wait():
-        try:
-            await asyncio.sleep(END_CALL_GRACE_SECONDS)
-        except asyncio.CancelledError:
-            return
+        await asyncio.sleep(END_CALL_GRACE_SECONDS)
         set_requested()
     return asyncio.create_task(_wait())
 

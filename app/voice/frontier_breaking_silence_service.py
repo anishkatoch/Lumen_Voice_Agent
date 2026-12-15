@@ -25,6 +25,7 @@ import asyncio
 import json
 import re
 from app.core.config import FRONTIER_API_KEY
+from app.telephony.shared import log_task_exception
 
 _STREAM_URL = "wss://frontier-api.rhombee.com/ext/api/a/breaking-silence/stream"
 _ORIGIN = "https://frontier-api.rhombee.com"
@@ -195,7 +196,8 @@ class FrontierStreamingTranscriber:
             if self._reader_task:
                 self._reader_task.cancel()
                 self._reader_task = None
-            asyncio.create_task(self._close_connection(ws))
+            _close_task = asyncio.create_task(self._close_connection(ws))
+            _close_task.add_done_callback(lambda t: log_task_exception(t, "Frontier STT"))
         result = (self._transcript or self._last_partial or "").strip()
         if result and not _looks_like_junk(result):
             print(f"[Frontier STT] Live transcript: {result}")

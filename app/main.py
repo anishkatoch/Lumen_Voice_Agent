@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.core.config import CORS_ORIGINS
+from app.telephony.shared import log_task_exception
 
 app = FastAPI(title="Voice Agent API")
 
@@ -81,24 +82,32 @@ async def _prewarm():
         except Exception as e:
             print(f"[Prewarm] Deepgram failed: {e}")
 
-    asyncio.create_task(_warm_openai())
-    asyncio.create_task(_warm_elevenlabs())
-    asyncio.create_task(_warm_deepgram())
-    asyncio.create_task(_warm_vad())
+    _startup_tasks = [
+        asyncio.create_task(_warm_openai()),
+        asyncio.create_task(_warm_elevenlabs()),
+        asyncio.create_task(_warm_deepgram()),
+        asyncio.create_task(_warm_vad()),
+    ]
 
     # HR outbound call scheduler - checks every 60s for due interviews
     from app.hr_campaigns.hr_scheduler import run_scheduler
-    asyncio.create_task(run_scheduler())
+    _startup_tasks.append(asyncio.create_task(run_scheduler()))
 
     # HR call campaigns - separate sequential dial queue, checks every 30s
     from app.hr_campaigns.hr_campaign_service import run_campaign_dialer
-    asyncio.create_task(run_campaign_dialer())
+    _startup_tasks.append(asyncio.create_task(run_campaign_dialer()))
 
     # Safety net: resolves hr_interviews rows abandoned in "calling" when a
     # provider never delivers a final status (dead webhook tunnel, or a
     # provider status value with no mapping) - checks every 5 minutes
     from app.hr_campaigns.call_reconciliation import run_reconciliation_loop
-    asyncio.create_task(run_reconciliation_loop())
+    _startup_tasks.append(asyncio.create_task(run_reconciliation_loop()))
+
+    # Keep strong references for the app's lifetime and surface any exception
+    # instead of letting it disappear (see log_task_exception).
+    app.state.startup_tasks = _startup_tasks
+    for t in _startup_tasks:
+        t.add_done_callback(lambda t: log_task_exception(t, "Startup"))
 
 app.add_middleware(
     CORSMiddleware,

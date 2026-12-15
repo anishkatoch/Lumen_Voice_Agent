@@ -3,6 +3,7 @@ import asyncio
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
 from app.auth.dependencies import get_current_user
+from app.telephony.shared import log_task_exception
 
 router = APIRouter(tags=["kb:user"])
 
@@ -55,7 +56,8 @@ async def upload_user_kb_document(
     doc = await asyncio.to_thread(
         create_user_document, user_id, display_name.strip(), fname, len(file_bytes), file_type, content
     )
-    asyncio.create_task(asyncio.to_thread(process_user_document, doc["id"], user_id, content))
+    _process_task = asyncio.create_task(asyncio.to_thread(process_user_document, doc["id"], user_id, content))
+    _process_task.add_done_callback(lambda t: log_task_exception(t, "User KB processing"))
     return doc
 
 @router.delete("/api/user-kb/documents/{doc_id}", status_code=204)

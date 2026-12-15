@@ -96,9 +96,10 @@ async def add_plivo_phone_number(
         token = settings.get("auth_token", "")
         base = (settings.get("webhook_base_url") or "").strip()
         if auth_id and token and base:
-            asyncio.create_task(configure_number_webhook(
+            _webhook_task = asyncio.create_task(configure_number_webhook(
                 current_user["sub"], number["id"], auth_id, token, base
             ))
+            _webhook_task.add_done_callback(lambda t: log_task_exception(t, "Plivo"))
         return _pop_direction_warning(number)
     except RuntimeError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -184,9 +185,10 @@ async def update_plivo_settings_route(
     auth_id = body.auth_id or ""
     base = (body.webhook_base_url or "").strip()
     if auth_id and auth_token and base:
-        asyncio.create_task(configure_all_user_numbers(
+        _webhook_task = asyncio.create_task(configure_all_user_numbers(
             current_user["sub"], auth_id, auth_token, base
         ))
+        _webhook_task.add_done_callback(lambda t: log_task_exception(t, "Plivo"))
     return saved
 
 def _mask_plivo_account(account: dict) -> dict:
@@ -237,9 +239,10 @@ async def update_plivo_account_route(
         token = account.get("auth_token") or ""
         base = (account.get("webhook_base_url") or "").strip()
         if auth_id and token and base:
-            asyncio.create_task(configure_numbers_for_account(
+            _webhook_task = asyncio.create_task(configure_numbers_for_account(
                 current_user["sub"], account_id, bool(account.get("is_default")), auth_id, token, base
             ))
+            _webhook_task.add_done_callback(lambda t: log_task_exception(t, "Plivo"))
         return _mask_plivo_account(account)
     except RuntimeError as e:
         raise HTTPException(status_code=404, detail=str(e))
