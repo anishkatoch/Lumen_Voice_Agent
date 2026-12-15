@@ -294,7 +294,7 @@ body {
 .lumenc .chip-btn:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 .lumenc .chip-btn .icon { width: 13px; height: 13px; }
 .lumenc .field { margin-bottom: 12px; }
-.lumenc .field label { display: block; font-size: 12.5px; font-weight: 600; color: var(--ink-2); margin-bottom: 6px; }
+.lumenc .field label, .lumenc .field .field-label { display: block; font-size: 12.5px; font-weight: 600; color: var(--ink-2); margin-bottom: 6px; }
 .lumenc .input, .lumenc .textarea, .lumenc select.select { width: 100%; max-width: 640px; border: 1px solid var(--border); background: var(--bg); border-radius: var(--r-md); padding: 10px 12px; font-size: 13.5px; color: var(--ink); outline: none; transition: border-color .15s, box-shadow .15s; }
 .lumenc .input:focus, .lumenc .textarea:focus, .lumenc select.select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
 .lumenc .textarea { max-width: 100%; resize: vertical; min-height: 120px; font-family: var(--font-body); line-height: 1.6; }
@@ -316,7 +316,7 @@ body {
 .lumenc .danger-zone p { font-size: 12px; color: var(--ink-faint); margin-top: 2px; }
 
 /* live test dock */
-.lumenc .dock { position: sticky; top: 14px; background: var(--rail-bg); color: var(--rail-ink); border-radius: var(--r-lg); padding: 18px; box-shadow: var(--shadow-lg); overflow: hidden; position: relative; }
+.lumenc .dock { position: sticky; top: 14px; background: var(--rail-bg); color: var(--rail-ink); border-radius: var(--r-lg); padding: 18px; box-shadow: var(--shadow-lg); overflow: hidden; }
 .lumenc .dock::before { content: ""; position: absolute; inset: 0; background: radial-gradient(120% 90% at 50% -10%, rgba(140,124,255,.25), transparent 60%); pointer-events: none; }
 .lumenc .dock-top { display: flex; align-items: center; justify-content: space-between; position: relative; }
 .lumenc .dock-label { display: flex; align-items: center; gap: 8px; font-size: 11.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--rail-ink-muted); }

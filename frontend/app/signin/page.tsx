@@ -238,8 +238,9 @@ export default function SignIn() {
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-sm font-medium mb-1.5" style={{ color: t.label }}>Email address</label>
+              <label htmlFor="signin-email" className="block text-sm font-medium mb-1.5" style={{ color: t.label }}>Email address</label>
               <input
+                id="signin-email"
                 type="email" required value={email} onChange={e => setEmail(e.target.value)}
                 placeholder="you@example.com"
                 className="w-full px-4 py-3 rounded-xl outline-none transition-all text-sm"
@@ -251,11 +252,12 @@ export default function SignIn() {
 
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="text-sm font-medium" style={{ color: t.label }}>Password</label>
+                <label htmlFor="signin-password" className="text-sm font-medium" style={{ color: t.label }}>Password</label>
                 <Link href="/forgot-password" className="text-xs font-medium" style={{ color: t.footerLink }}>Forgot password?</Link>
               </div>
               <div className="relative">
                 <input
+                  id="signin-password"
                   type={showPwd ? "text" : "password"} required
                   value={password} onChange={e => setPassword(e.target.value)}
                   placeholder="••••••••"

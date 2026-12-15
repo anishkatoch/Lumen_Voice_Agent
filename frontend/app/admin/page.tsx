@@ -313,7 +313,7 @@ function ElevenLabsVoicePicker({ value, onChange }: { value: string; onChange: (
 
   return (
     <div className="field">
-      <label>Voice</label>
+      <span className="field-label">Voice</span>
       <p style={{ fontSize: 12, color: "var(--ink-muted)", marginTop: -2, marginBottom: 8 }}>
         {showAll ? "All voices on this account." : "Free voices only - usable on any plan, including the free tier."}
         {" "}
@@ -925,7 +925,7 @@ function StorageField({ label, hint, value, onChange }: {
           className="input" style={{ width: 96 }} />
         <span style={{ fontSize: 13.5, color: "var(--ink-muted)" }}>MB</span>
         <span style={{ fontSize: 12, color: "var(--ink-faint)", fontFamily: "var(--font-mono)" }}>
-          ({(parseInt(value || "5") * 1024 * 1024).toLocaleString()} bytes)
+          ({(Number.parseInt(value || "5") * 1024 * 1024).toLocaleString()} bytes)
         </span>
       </div>
     </div>
@@ -986,7 +986,7 @@ function KbAccessTab() {
     setLoading(false);
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
 
   const pending  = requests.filter(r => r.status === "pending");
   const resolved = requests.filter(r => r.status !== "pending");
@@ -1022,11 +1022,11 @@ function KbAccessTab() {
                 </div>
                 <div style={{ display: "flex", gap: 8 }}>
                   <button className="btn btn-success btn-sm"
-                    onClick={async () => { await api(`/api/admin/kb-requests/${r.id}/approve`, { method: "POST" }); load(); }}>
+                    onClick={async () => { await api(`/api/admin/kb-requests/${r.id}/approve`, { method: "POST" }); void load(); }}>
                     <Check size={13} /> Approve
                   </button>
                   <button className="btn btn-danger btn-sm"
-                    onClick={async () => { await api(`/api/admin/kb-requests/${r.id}/reject`, { method: "POST" }); load(); }}>
+                    onClick={async () => { await api(`/api/admin/kb-requests/${r.id}/reject`, { method: "POST" }); void load(); }}>
                     <X size={13} /> Reject
                   </button>
                 </div>
@@ -1052,7 +1052,7 @@ function KbAccessTab() {
                 {u.granted_at && <p style={{ fontSize: 12, color: "var(--ink-muted)", marginTop: 2 }}>Granted: {new Date(u.granted_at).toLocaleDateString()}</p>}
               </div>
               <button className="btn btn-danger btn-sm"
-                onClick={async () => { await api(`/api/admin/users/${u.user_id}/revoke-kb`, { method: "POST" }); load(); }}>
+                onClick={async () => { await api(`/api/admin/users/${u.user_id}/revoke-kb`, { method: "POST" }); void load(); }}>
                 Revoke
               </button>
             </div>
@@ -1077,7 +1077,7 @@ function AdminAccessTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
     setLoading(false);
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
 
   async function toggle(u: PortalUser) {
     setBusyId(u.user_id);
@@ -1160,7 +1160,7 @@ function FeedbackTab() {
     setLoading(false);
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
 
   const openCount = items.filter(i => i.status === "open").length;
   const filtered = items.filter(i =>
@@ -1168,8 +1168,8 @@ function FeedbackTab() {
     (typeFilter === "all" || i.type === typeFilter)
   );
 
-  const resolve = async (id: string) => { await api(`/api/admin/feedback/${id}/resolve`, { method: "POST" }); load(); };
-  const reopen  = async (id: string) => { await api(`/api/admin/feedback/${id}/reopen`,  { method: "POST" }); load(); };
+  const resolve = async (id: string) => { await api(`/api/admin/feedback/${id}/resolve`, { method: "POST" }); void load(); };
+  const reopen  = async (id: string) => { await api(`/api/admin/feedback/${id}/reopen`,  { method: "POST" }); void load(); };
 
   return (
     <div>
@@ -1262,7 +1262,7 @@ function StatusTab() {
     setLoading(false);
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
 
   if (loading && !status) {
     return <p style={{ fontSize: 13.5, textAlign: "center", padding: "32px 0", color: "var(--ink-muted)" }}>Loading…</p>;
@@ -1533,7 +1533,7 @@ function AccountCallsView({ account, onBack }: { account: CallAccount; onBack: (
     setLoading(false);
   }, [account.user_id]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
 
   if (selected) {
     return <CallDetailView account={account} conv={selected} onBack={() => setSelected(null)} />;
@@ -1632,7 +1632,7 @@ function CallAnalyticsTab() {
     setLoading(false);
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
 
   if (account) {
     return <AccountCallsView account={account} onBack={() => setAccount(null)} />;
@@ -1771,14 +1771,14 @@ export default function AdminPage() {
 
           <form onSubmit={handleLogin} className="card" style={{ padding: 22, display: "flex", flexDirection: "column", gap: 14 }}>
             <div className="field" style={{ marginBottom: 0 }}>
-              <label>Email</label>
-              <input type="email" value={email} onChange={e => setEmail(e.target.value)}
+              <label htmlFor="admin-login-email">Email</label>
+              <input id="admin-login-email" type="email" value={email} onChange={e => setEmail(e.target.value)}
                 placeholder="you@company.com" autoFocus className="input" />
             </div>
             <div className="field" style={{ marginBottom: 0 }}>
-              <label>Password</label>
+              <label htmlFor="admin-login-password">Password</label>
               <div style={{ position: "relative" }}>
-                <input type={showPwd ? "text" : "password"} value={password} onChange={e => setPassword(e.target.value)}
+                <input id="admin-login-password" type={showPwd ? "text" : "password"} value={password} onChange={e => setPassword(e.target.value)}
                   placeholder="••••••••" className="input" style={{ paddingRight: 42 }} />
                 <button type="button" onClick={() => setShowPwd(v => !v)} aria-label={showPwd ? "Hide password" : "Show password"}
                   style={{ position: "absolute", right: 10, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", color: "var(--ink-faint)", display: "flex", padding: 2 }}>

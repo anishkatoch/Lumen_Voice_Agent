@@ -28,6 +28,13 @@ function formatBytes(b: number) {
   return `${(b / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/** Keyboard activation (Enter/Space) for a div/span acting as a button, matching native button behavior. */
+function onActivateKey(fn: () => void) {
+  return (e: React.KeyboardEvent) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fn(); }
+  };
+}
+
 function isToday(dateStr: string): boolean {
   const d = new Date(dateStr);
   const now = new Date();
@@ -290,8 +297,8 @@ function AccountModal({ onClose, userName, userEmail, agents, onSignOut }: {
     return <FeedbackModal onClose={onClose} agents={agents} />;
   }
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" style={{ width: 300 }} onClick={e => e.stopPropagation()}>
+    <div className="modal-backdrop" role="presentation" onClick={onClose}>
+      <div className="modal" style={{ width: 300 }} role="presentation" onClick={e => e.stopPropagation()}>
         <div className="modal-body" style={{ paddingTop: 20 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 11, marginBottom: 14 }}>
             <span className="avatar avatar-sm hue-indigo" style={{ width: 38, height: 38, borderRadius: "50%" }}>
@@ -351,12 +358,12 @@ function FeedbackModal({ onClose, agents, onSubmitted }: { onClose: () => void; 
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={e => e.stopPropagation()}>
+    <div className="modal-backdrop" role="presentation" onClick={onClose}>
+      <div className="modal" role="presentation" onClick={e => e.stopPropagation()}>
         <div className="modal-head"><h3>Report an issue / Feedback</h3><button className="icon-btn" onClick={onClose}><Icon name="x" /></button></div>
         <div className="modal-body">
           <div className="field">
-            <label>What&apos;s this about?</label>
+            <span className="field-label">What&apos;s this about?</span>
             <div className="chip-row" style={{ marginBottom: 0 }}>
               <button type="button" className="chip-btn" onClick={() => setType("issue")}
                 style={type === "issue" ? { background: "var(--accent)", borderColor: "var(--accent)", color: "var(--accent-ink)" } : undefined}>
@@ -369,17 +376,17 @@ function FeedbackModal({ onClose, agents, onSubmitted }: { onClose: () => void; 
             </div>
           </div>
           <div className="field">
-            <label>Related agent (optional)</label>
-            <select className="select" value={agentId} onChange={e => setAgentId(e.target.value)}>
+            <label htmlFor="feedback-agent">Related agent (optional)</label>
+            <select id="feedback-agent" className="select" value={agentId} onChange={e => setAgentId(e.target.value)}>
               <option value="">Not specific to one agent</option>
               {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
           </div>
           <div className="field" style={{ marginBottom: 0 }}>
-            <label>{type === "issue" ? "Describe the issue" : "Your feedback"}</label>
-            <textarea className="textarea" style={{ minHeight: 100 }} value={message} onChange={e => setMessage(e.target.value)}
+            <label htmlFor="feedback-message">{type === "issue" ? "Describe the issue" : "Your feedback"}</label>
+            <textarea id="feedback-message" className="textarea" style={{ minHeight: 100 }} value={message} onChange={e => setMessage(e.target.value)}
               placeholder={type === "issue" ? "What went wrong, and what were you doing when it happened?" : "Tell us what you think or what could be better"}
-              rows={4} onKeyDown={e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit(); }} />
+              rows={4} onKeyDown={e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void submit(); }} />
           </div>
           {err && <div style={{ color: "var(--danger)", fontSize: 13, marginTop: 10 }}>{err}</div>}
         </div>
@@ -406,11 +413,11 @@ function AgentCard({ agent, onClick, onToggle }: {
   const hueVar = hue === "indigo" ? "accent" : hue;
 
   return (
-    <div className="agent-card" onClick={onClick}>
+    <div className="agent-card" role="button" tabIndex={0} onClick={onClick} onKeyDown={onActivateKey(onClick)}>
       <div className="agent-card-top">
         <div className={`avatar hue-${hue}`}>{agentInitials(agent.name)}</div>
         <label className="switch" onClick={e => e.stopPropagation()}>
-          <input type="checkbox" checked={agent.is_active} disabled={toggling}
+          <input type="checkbox" checked={agent.is_active} disabled={toggling} aria-label={`${agent.is_active ? "Deactivate" : "Activate"} ${agent.name}`}
             onChange={async e => { setToggling(true); try { await onToggle(e.target.checked); } finally { setToggling(false); } }} />
           <span className="track"><span className="thumb" /></span>
         </label>
@@ -508,18 +515,18 @@ function CreateAgentModal({ onClose, onCreate }: { onClose: () => void; onCreate
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={e => e.stopPropagation()}>
+    <div className="modal-backdrop" role="presentation" onClick={onClose}>
+      <div className="modal" role="presentation" onClick={e => e.stopPropagation()}>
         <div className="modal-head"><h3>New agent</h3><button className="icon-btn" onClick={onClose}><Icon name="x" /></button></div>
         <div className="modal-body">
           <div className="field">
-            <label>Agent name</label>
-            <input className="input" value={name} onChange={e => setName(e.target.value)}
+            <label htmlFor="new-agent-name">Agent name</label>
+            <input id="new-agent-name" className="input" value={name} onChange={e => setName(e.target.value)}
               placeholder="e.g. Front Desk" onKeyDown={e => e.key === "Enter" && submit()} />
           </div>
           <div className="field" style={{ marginBottom: 0 }}>
-            <label>Description (optional)</label>
-            <input className="input" value={desc} onChange={e => setDesc(e.target.value)} placeholder="Brief description" />
+            <label htmlFor="new-agent-desc">Description (optional)</label>
+            <input id="new-agent-desc" className="input" value={desc} onChange={e => setDesc(e.target.value)} placeholder="Brief description" />
           </div>
           {err && <div style={{ color: "var(--danger)", fontSize: 13, marginTop: 10 }}>{err}</div>}
         </div>
@@ -590,12 +597,12 @@ function FunctionForm({ agentId, initial, onSave, onCancel }: {
     <div className="card" style={{ padding: 16 }}>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
         <div className="field" style={{ marginBottom: 0 }}>
-          <label>Function name *</label>
-          <input className="input" value={name} onChange={e => setName(e.target.value)} placeholder="checkAvailability" />
+          <label htmlFor="fn-name">Function name *</label>
+          <input id="fn-name" className="input" value={name} onChange={e => setName(e.target.value)} placeholder="checkAvailability" />
         </div>
         <div className="field" style={{ marginBottom: 0 }}>
-          <label>Trigger</label>
-          <select className="select" value={trigger} onChange={e => setTrigger(e.target.value)}>
+          <label htmlFor="fn-trigger">Trigger</label>
+          <select id="fn-trigger" className="select" value={trigger} onChange={e => setTrigger(e.target.value)}>
             <option value="llm_tool_call">Agent decides (LLM tool call)</option>
             <option value="always">Always run</option>
             <option value="on_start">On conversation start</option>
@@ -603,21 +610,21 @@ function FunctionForm({ agentId, initial, onSave, onCancel }: {
         </div>
       </div>
       <div className="field">
-        <label>Description</label>
-        <textarea className="textarea" style={{ minHeight: 56 }} value={desc} onChange={e => setDesc(e.target.value)}
+        <label htmlFor="fn-desc">Description</label>
+        <textarea id="fn-desc" className="textarea" style={{ minHeight: 56 }} value={desc} onChange={e => setDesc(e.target.value)}
           placeholder="Describe what this function does and when to call it" rows={2} />
       </div>
       <div className="field">
-        <label>Webhook URL</label>
+        <label htmlFor="fn-url">Webhook URL</label>
         <div style={{ display: "flex", gap: 8 }}>
-          <select className="select" style={{ width: 104, flexShrink: 0, fontWeight: 600 }} value={method} onChange={e => setMethod(e.target.value)}>
+          <select className="select" aria-label="HTTP method" style={{ width: 104, flexShrink: 0, fontWeight: 600 }} value={method} onChange={e => setMethod(e.target.value)}>
             <option value="GET">GET</option>
             <option value="POST">POST</option>
             <option value="PUT">PUT</option>
             <option value="PATCH">PATCH</option>
             <option value="DELETE">DELETE</option>
           </select>
-          <input className="input" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://your-api.com/endpoint" />
+          <input id="fn-url" className="input" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://your-api.com/endpoint" />
         </div>
         <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 6, lineHeight: 1.5 }}>
           A webhook is a URL your agent calls automatically when it needs external data, such as checking a calendar, looking up a customer record, or submitting a booking.
@@ -630,7 +637,7 @@ function FunctionForm({ agentId, initial, onSave, onCancel }: {
       </div>
       <div style={{ marginBottom: 12 }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-          <label style={{ fontSize: 11, color: "var(--ink-faint)" }}>Parameters</label>
+          <span style={{ fontSize: 11, color: "var(--ink-faint)", fontWeight: 600 }}>Parameters</span>
           <button className="link-btn" onClick={addParam}>+ Add parameter</button>
         </div>
         {params.map((p, i) => (
@@ -647,7 +654,7 @@ function FunctionForm({ agentId, initial, onSave, onCancel }: {
       <div style={{ marginBottom: 12 }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
           <div>
-            <label style={{ fontSize: 11, color: "var(--ink-faint)" }}>Headers</label>
+            <span style={{ fontSize: 11, color: "var(--ink-faint)", fontWeight: 600 }}>Headers</span>
             <span style={{ fontSize: 10, color: "var(--ink-faint)", marginLeft: 6 }}>optional, e.g. Authorization, API-Key</span>
           </div>
           <button className="link-btn" onClick={addHeader}>+ Add header</button>
@@ -832,8 +839,8 @@ function VoiceDock({ agentId, agentName, docIds }: { agentId: string; agentName:
 
       {mode === "audio" && inputDevices.length > 0 && (
         <div className="field" style={{ marginTop: 14, marginBottom: 0 }}>
-          <label style={{ fontSize: 11, color: "var(--rail-ink-muted)" }}>Microphone</label>
-          <select className="select" value={selectedDeviceId} onChange={e => setInputDevice(e.target.value)}>
+          <label htmlFor="mic-select" style={{ fontSize: 11, color: "var(--rail-ink-muted)" }}>Microphone</label>
+          <select id="mic-select" className="select" value={selectedDeviceId} onChange={e => setInputDevice(e.target.value)}>
             <option value="">System default</option>
             {inputDevices.map((d, i) => (
               <option key={d.deviceId} value={d.deviceId}>{d.label || `Microphone ${i + 1}`}</option>
@@ -916,7 +923,7 @@ function AgentPhoneNumbersSection({ agentId }: { agentId: string }) {
     setLoading(false);
   };
 
-  useEffect(() => { load(); setSelectId("");
+  useEffect(() => { void load(); setSelectId("");
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentId]);
 
@@ -991,7 +998,7 @@ function AgentPhoneNumbersSection({ agentId }: { agentId: string }) {
                 ))}
               </select>
               <button className="btn btn-primary btn-sm" disabled={!selectId || busyId !== null}
-                onClick={() => { const row = available.find(r => r.id === selectId); if (row) setAttachment(row, true); }}>
+                onClick={() => { const row = available.find(r => r.id === selectId); if (row) void setAttachment(row, true); }}>
                 Connect
               </button>
             </div>
@@ -1038,7 +1045,7 @@ function AgentHRSection({ agentId, hrInstructions, onHrInstructionsChange }: {
     setLoading(false);
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { load(); }, [agentId]);
+  useEffect(() => { void load(); }, [agentId]);
 
   const openAddCand = () => { setCForm({ name: "", phone: "", email: "", role: "", notes: "", scheduled_at: "", call_lead_minutes: 1, specific_questions: "" }); setCResumeFile(null); setCErr(""); setEditCand(null); setShowCand(true); };
   const openEditCand = (c: HRCandidate) => { setCForm({ name: c.name, phone: c.phone, email: c.email ?? "", role: c.role ?? "", notes: c.notes ?? "", scheduled_at: "", call_lead_minutes: 1, specific_questions: "" }); setCResumeFile(null); setCErr(""); setEditCand(c); setShowCand(true); };
@@ -1223,21 +1230,23 @@ function AgentHRSection({ agentId, hrInstructions, onHrInstructionsChange }: {
       </Section>
 
       {showCand && (
-        <div className="modal-backdrop" onClick={() => setShowCand(false)}>
-          <div className="modal modal-lg" onClick={e => e.stopPropagation()}>
+        <div className="modal-backdrop" role="presentation" onClick={() => setShowCand(false)}>
+          <div className="modal modal-lg" role="presentation" onClick={e => e.stopPropagation()}>
             <div className="modal-head"><h3>{editCand ? "Edit candidate" : "Add candidate"}</h3><button className="icon-btn" onClick={() => setShowCand(false)}><Icon name="x" /></button></div>
             <div className="modal-body">
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-                <div className="field"><label>Full name *</label><input className="input" value={cForm.name} onChange={e => setCForm(f => ({ ...f, name: e.target.value }))} placeholder="Priya Sharma" /></div>
-                <div className="field"><label>Phone (E.164) *</label><input className="input" value={cForm.phone} onChange={e => setCForm(f => ({ ...f, phone: e.target.value }))} placeholder="+919876543210" /></div>
-                <div className="field"><label>Email</label><input className="input" value={cForm.email} onChange={e => setCForm(f => ({ ...f, email: e.target.value }))} placeholder="priya@email.com" /></div>
-                <div className="field"><label>Role applied for</label><input className="input" value={cForm.role} onChange={e => setCForm(f => ({ ...f, role: e.target.value }))} placeholder="Senior Engineer" /></div>
+                <div className="field"><label htmlFor="cand-name">Full name *</label><input id="cand-name" className="input" value={cForm.name} onChange={e => setCForm(f => ({ ...f, name: e.target.value }))} placeholder="Priya Sharma" /></div>
+                <div className="field"><label htmlFor="cand-phone">Phone (E.164) *</label><input id="cand-phone" className="input" value={cForm.phone} onChange={e => setCForm(f => ({ ...f, phone: e.target.value }))} placeholder="+919876543210" /></div>
+                <div className="field"><label htmlFor="cand-email">Email</label><input id="cand-email" className="input" value={cForm.email} onChange={e => setCForm(f => ({ ...f, email: e.target.value }))} placeholder="priya@email.com" /></div>
+                <div className="field"><label htmlFor="cand-role">Role applied for</label><input id="cand-role" className="input" value={cForm.role} onChange={e => setCForm(f => ({ ...f, role: e.target.value }))} placeholder="Senior Engineer" /></div>
               </div>
-              <div className="field"><label>HR notes (visible to agent)</label><textarea className="textarea" style={{ minHeight: 60 }} value={cForm.notes} onChange={e => setCForm(f => ({ ...f, notes: e.target.value }))} placeholder="5 YOE, strong backend, referred by..." /></div>
+              <div className="field"><label htmlFor="cand-notes">HR notes (visible to agent)</label><textarea id="cand-notes" className="textarea" style={{ minHeight: 60 }} value={cForm.notes} onChange={e => setCForm(f => ({ ...f, notes: e.target.value }))} placeholder="5 YOE, strong backend, referred by..." /></div>
               <div className="field">
-                <label>CV / resume (PDF or DOCX)</label>
+                <label htmlFor="cv-upload-input">CV / resume (PDF or DOCX)</label>
                 <div className="dropzone" style={{ padding: "16px 20px", marginBottom: 0 }}
+                  role="button" tabIndex={0}
                   onClick={() => document.getElementById("cv-upload-input")?.click()}
+                  onKeyDown={onActivateKey(() => document.getElementById("cv-upload-input")?.click())}
                   onDragOver={e => e.preventDefault()}
                   onDrop={e => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) setCResumeFile(f); }}>
                   <input id="cv-upload-input" type="file" accept=".pdf,.docx,.txt" style={{ display: "none" }}
@@ -1256,12 +1265,12 @@ function AgentHRSection({ agentId, hrInstructions, onHrInstructionsChange }: {
                   Schedule interview call <span style={{ fontWeight: 400, color: "var(--ink-faint)" }}>(optional)</span>
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-                  <div className="field"><label>Interview date and time</label><input className="input" type="datetime-local" value={cForm.scheduled_at} onChange={e => setCForm(f => ({ ...f, scheduled_at: e.target.value }))} /></div>
-                  <div className="field"><label>Call X min before interview</label><input className="input" type="number" min={1} max={120} value={cForm.call_lead_minutes} onChange={e => setCForm(f => ({ ...f, call_lead_minutes: e.target.value === "" ? ("" as unknown as number) : parseInt(e.target.value) }))} onBlur={e => { if (e.target.value === "" || isNaN(parseInt(e.target.value))) setCForm(f => ({ ...f, call_lead_minutes: 1 })); }} /></div>
+                  <div className="field"><label htmlFor="cand-sched-at">Interview date and time</label><input id="cand-sched-at" className="input" type="datetime-local" value={cForm.scheduled_at} onChange={e => setCForm(f => ({ ...f, scheduled_at: e.target.value }))} /></div>
+                  <div className="field"><label htmlFor="cand-lead-min">Call X min before interview</label><input id="cand-lead-min" className="input" type="number" min={1} max={120} value={cForm.call_lead_minutes} onChange={e => setCForm(f => ({ ...f, call_lead_minutes: e.target.value === "" ? ("" as unknown as number) : Number.parseInt(e.target.value) }))} onBlur={e => { if (e.target.value === "" || Number.isNaN(Number.parseInt(e.target.value))) setCForm(f => ({ ...f, call_lead_minutes: 1 })); }} /></div>
                 </div>
                 <div className="field" style={{ marginBottom: 0 }}>
-                  <label>Specific questions for this candidate</label>
-                  <textarea className="textarea" style={{ minHeight: 80 }} value={cForm.specific_questions} onChange={e => setCForm(f => ({ ...f, specific_questions: e.target.value }))}
+                  <label htmlFor="cand-questions">Specific questions for this candidate</label>
+                  <textarea id="cand-questions" className="textarea" style={{ minHeight: 80 }} value={cForm.specific_questions} onChange={e => setCForm(f => ({ ...f, specific_questions: e.target.value }))}
                     placeholder={"1. Walk me through your last project.\n2. What is your expected CTC?"} />
                 </div>
               </div>
@@ -1276,24 +1285,24 @@ function AgentHRSection({ agentId, hrInstructions, onHrInstructionsChange }: {
       )}
 
       {showInt && (
-        <div className="modal-backdrop" onClick={() => setShowInt(false)}>
-          <div className="modal modal-lg" onClick={e => e.stopPropagation()}>
+        <div className="modal-backdrop" role="presentation" onClick={() => setShowInt(false)}>
+          <div className="modal modal-lg" role="presentation" onClick={e => e.stopPropagation()}>
             <div className="modal-head"><h3>{editInt ? "Edit scheduled call" : "Schedule call"}</h3><button className="icon-btn" onClick={() => setShowInt(false)}><Icon name="x" /></button></div>
             <div className="modal-body">
               {(() => { const c = candidates.find(x => x.id === iForm.candidate_id); return c ? (
                 <div className="pill pill-accent" style={{ marginBottom: 14 }}>{c.name}{c.role ? ` · ${c.role}` : ""}</div>
               ) : null; })()}
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-                <div className="field"><label>Interview date and time *</label><input className="input" type="datetime-local" value={iForm.scheduled_at} onChange={e => setIForm(f => ({ ...f, scheduled_at: e.target.value }))} /></div>
+                <div className="field"><label htmlFor="int-sched-at">Interview date and time *</label><input id="int-sched-at" className="input" type="datetime-local" value={iForm.scheduled_at} onChange={e => setIForm(f => ({ ...f, scheduled_at: e.target.value }))} /></div>
                 <div className="field">
-                  <label>Call X min before interview</label>
-                  <input className="input" type="number" min={1} max={120} value={iForm.call_lead_minutes} onChange={e => setIForm(f => ({ ...f, call_lead_minutes: e.target.value === "" ? ("" as unknown as number) : parseInt(e.target.value) }))} onBlur={e => { if (e.target.value === "" || isNaN(parseInt(e.target.value))) setIForm(f => ({ ...f, call_lead_minutes: 1 })); }} />
+                  <label htmlFor="int-lead-min">Call X min before interview</label>
+                  <input id="int-lead-min" className="input" type="number" min={1} max={120} value={iForm.call_lead_minutes} onChange={e => setIForm(f => ({ ...f, call_lead_minutes: e.target.value === "" ? ("" as unknown as number) : Number.parseInt(e.target.value) }))} onBlur={e => { if (e.target.value === "" || Number.isNaN(Number.parseInt(e.target.value))) setIForm(f => ({ ...f, call_lead_minutes: 1 })); }} />
                   <div style={{ fontSize: 10, color: "var(--ink-faint)", marginTop: 4 }}>Agent dials this many minutes before the interview</div>
                 </div>
               </div>
               <div className="field" style={{ marginBottom: 0 }}>
-                <label>Specific questions for this candidate</label>
-                <textarea className="textarea" value={iForm.specific_questions} onChange={e => setIForm(f => ({ ...f, specific_questions: e.target.value }))}
+                <label htmlFor="int-questions">Specific questions for this candidate</label>
+                <textarea id="int-questions" className="textarea" value={iForm.specific_questions} onChange={e => setIForm(f => ({ ...f, specific_questions: e.target.value }))}
                   placeholder={"1. Walk me through your last project.\n2. How do you handle conflicts in a team?\n3. What is your expected joining date?"} />
                 <div style={{ fontSize: 11, color: "var(--ink-faint)", marginTop: 4 }}>These are in addition to the agent&apos;s HR instructions above.</div>
               </div>
@@ -1482,7 +1491,7 @@ function AgentDetail({ agent, onBack, onUpdate, onDuplicate, onGoToKb, onGoToInt
     API.googleCalendarStatus()
       .then(s => { setCalendarConnected(s.connected); setCalendarEmail(s.email); })
       .catch(() => setCalendarConnected(null));
-    loadUserKb(); loadFuncs();
+    void loadUserKb(); void loadFuncs();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agent.id]);
 
@@ -1904,12 +1913,13 @@ Confident, not pushy
           <Section title="Knowledge base" overflowVisible>
             <div style={{ marginBottom: 14 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-                <label style={{ fontSize: 12.5, fontWeight: 600, color: "var(--ink-2)" }}>Select documents from your knowledge base</label>
+                <label htmlFor="kb-doc-select" style={{ fontSize: 12.5, fontWeight: 600, color: "var(--ink-2)" }}>Select documents from your knowledge base</label>
                 <button className="link-btn" onClick={onGoToKb}>+ Add documents</button>
               </div>
 
               <div ref={kbDropRef} style={{ position: "relative" }}>
-                <div className="input" onClick={() => setKbOpen(o => !o)}
+                <div id="kb-doc-select" className="input" role="button" tabIndex={0} aria-haspopup="listbox" aria-expanded={kbOpen}
+                  onClick={() => setKbOpen(o => !o)} onKeyDown={onActivateKey(() => setKbOpen(o => !o))}
                   style={{ cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <span style={{ color: selectedDocIds.length === 0 ? "var(--ink-faint)" : "var(--ink)" }}>
                     {selectedDocIds.length === 0 ? "Choose documents..." : `${selectedDocIds.length} document${selectedDocIds.length > 1 ? "s" : ""} selected`}
@@ -1931,8 +1941,9 @@ Confident, not pushy
                         const ext = doc.file_name.split(".").pop()?.toLowerCase() ?? "txt";
                         const label = ext === "pdf" ? "PDF" : ext === "docx" ? "DOC" : "TXT";
                         const checked = selectedDocIds.includes(doc.id);
+                        const toggle = () => setSelectedDocIds(ids => checked ? ids.filter(x => x !== doc.id) : [...ids, doc.id]);
                         return (
-                          <div key={doc.id} onClick={() => setSelectedDocIds(ids => checked ? ids.filter(x => x !== doc.id) : [...ids, doc.id])}
+                          <div key={doc.id} role="checkbox" aria-checked={checked} tabIndex={0} onClick={toggle} onKeyDown={onActivateKey(toggle)}
                             style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", cursor: "pointer", background: checked ? "var(--accent-soft)" : "transparent", borderBottom: "1px solid var(--border)" }}>
                             <div style={{
                               width: 16, height: 16, borderRadius: 4, border: `2px solid ${checked ? "var(--accent)" : "var(--border-strong)"}`,
@@ -1974,7 +1985,7 @@ Confident, not pushy
 
             <div className="field" style={{ marginBottom: 0 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                <label style={{ marginBottom: 0 }}>KB instructions</label>
+                <label htmlFor="kb-instructions" style={{ marginBottom: 0 }}>KB instructions</label>
                 {selectedDocIds.length > 0 && (
                   <button type="button" className="link-btn" onClick={() => {
                     const picked = selectedDocIds
@@ -1988,7 +1999,7 @@ Confident, not pushy
                   </button>
                 )}
               </div>
-              <textarea className="textarea" style={{ minHeight: 70 }} value={kbInstructions} onChange={e => setKbInstructions(e.target.value)}
+              <textarea id="kb-instructions" className="textarea" style={{ minHeight: 70 }} value={kbInstructions} onChange={e => setKbInstructions(e.target.value)}
                 placeholder="Instructions for how the agent should use knowledge base results..." />
               {selectedDocIds.length > 0 && kbInstructions === autoKbInstructionsRef.current && (
                 <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 4 }}>
@@ -2001,16 +2012,16 @@ Confident, not pushy
           <Section title="First words">
             <div style={{ display: "grid", gridTemplateColumns: firstMsgEnabled ? "1fr 2fr" : "1fr", gap: 14 }}>
               <div className="field" style={{ marginBottom: 0 }}>
-                <label>Behavior</label>
-                <select className="select" value={firstMsgEnabled ? "agent" : "user"} onChange={e => setFirstMsgEnabled(e.target.value === "agent")}>
+                <label htmlFor="first-msg-behavior">Behavior</label>
+                <select id="first-msg-behavior" className="select" value={firstMsgEnabled ? "agent" : "user"} onChange={e => setFirstMsgEnabled(e.target.value === "agent")}>
                   <option value="agent">Agent speaks first</option>
                   <option value="user">Caller speaks first</option>
                 </select>
               </div>
               {firstMsgEnabled && (
                 <div className="field" style={{ marginBottom: 0 }}>
-                  <label>Opening message</label>
-                  <input className="input" value={firstMsg} onChange={e => setFirstMsg(e.target.value)} placeholder="Hello! How can I help you today?" />
+                  <label htmlFor="first-msg-text">Opening message</label>
+                  <input id="first-msg-text" className="input" value={firstMsg} onChange={e => setFirstMsg(e.target.value)} placeholder="Hello! How can I help you today?" />
                 </div>
               )}
             </div>
@@ -2039,8 +2050,8 @@ Confident, not pushy
             </div>
 
             <div className="field">
-              <label>Ambience</label>
-              <select className="select" value={ambienceEnabled ? "on" : "off"} onChange={e => setAmbienceEnabled(e.target.value === "on")}>
+              <label htmlFor="ambience-enabled">Ambience</label>
+              <select id="ambience-enabled" className="select" value={ambienceEnabled ? "on" : "off"} onChange={e => setAmbienceEnabled(e.target.value === "on")}>
                 <option value="off">Disabled</option>
                 <option value="on">Enabled</option>
               </select>
@@ -2049,9 +2060,9 @@ Confident, not pushy
             {ambienceEnabled && (
               <>
                 <div className="field">
-                  <label>Sound</label>
+                  <label htmlFor="ambience-sound">Sound</label>
                   <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                    <select className="select" value={ambiencePreset} onChange={e => setAmbiencePreset(e.target.value)} style={{ flex: 1 }}>
+                    <select id="ambience-sound" className="select" value={ambiencePreset} onChange={e => setAmbiencePreset(e.target.value)} style={{ flex: 1 }}>
                       <option value="office">Office chatter</option>
                       <option value="call_center">Call center hum</option>
                       <option value="keyboard_typing">Keyboard typing</option>
@@ -2069,13 +2080,13 @@ Confident, not pushy
                   </div>
                 </div>
                 <div className="field">
-                  <label>Volume ({ambienceVolume})</label>
-                  <input className="input" type="range" min={0} max={100} value={ambienceVolume}
-                    onChange={e => setAmbienceVolume(parseInt(e.target.value))} />
+                  <label htmlFor="ambience-volume">Volume ({ambienceVolume})</label>
+                  <input id="ambience-volume" className="input" type="range" min={0} max={100} value={ambienceVolume}
+                    onChange={e => setAmbienceVolume(Number.parseInt(e.target.value))} />
                 </div>
 
                 <div className="field">
-                  <label>Custom sound</label>
+                  <label htmlFor="ambience-custom-file">Custom sound</label>
                   {ambienceCustomPath ? (
                     <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                       <span className="pill pill-success"><span className="dot" />Custom sound uploaded</span>
@@ -2090,8 +2101,8 @@ Confident, not pushy
                       {ambienceUploading ? "Uploading..." : "Upload a WAV file"}
                     </button>
                   )}
-                  <input ref={ambienceFileRef} type="file" accept=".wav,audio/wav" style={{ display: "none" }}
-                    onChange={e => { const f = e.target.files?.[0]; if (f) handleAmbienceUploadFile(f); e.target.value = ""; }} />
+                  <input id="ambience-custom-file" ref={ambienceFileRef} type="file" accept=".wav,audio/wav" style={{ display: "none" }}
+                    onChange={e => { const f = e.target.files?.[0]; if (f) void handleAmbienceUploadFile(f); e.target.value = ""; }} />
                   <div style={{ fontSize: 11.5, color: "var(--ink-muted)", marginTop: 4 }}>
                     16-bit PCM WAV, 1-60 seconds (it loops continuously). Replaces the preset picker above
                     once uploaded - pick &quot;Custom (uploaded)&quot; to use it, or any preset to switch back
@@ -2121,8 +2132,8 @@ Confident, not pushy
             )}
 
             <div className="field">
-              <label>Booking</label>
-              <select className="select" value={meetingEnabled ? "on" : "off"} onChange={e => setMeetingEnabled(e.target.value === "on")}>
+              <label htmlFor="meeting-enabled">Booking</label>
+              <select id="meeting-enabled" className="select" value={meetingEnabled ? "on" : "off"} onChange={e => setMeetingEnabled(e.target.value === "on")}>
                 <option value="off">Disabled</option>
                 <option value="on">Enabled</option>
               </select>
@@ -2143,20 +2154,20 @@ Confident, not pushy
               <>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 14 }}>
                   <div className="field">
-                    <label>Meeting length (minutes)</label>
-                    <input className="input" type="number" min={5} max={240} value={meetingDuration}
-                      onChange={e => setMeetingDuration(e.target.value === "" ? ("" as unknown as number) : parseInt(e.target.value))}
-                      onBlur={e => { const v = parseInt(e.target.value); if (isNaN(v) || v < 5) setMeetingDuration(30); else setMeetingDuration(Math.min(v, 240)); }} />
+                    <label htmlFor="meeting-duration">Meeting length (minutes)</label>
+                    <input id="meeting-duration" className="input" type="number" min={5} max={240} value={meetingDuration}
+                      onChange={e => setMeetingDuration(e.target.value === "" ? ("" as unknown as number) : Number.parseInt(e.target.value))}
+                      onBlur={e => { const v = Number.parseInt(e.target.value); if (Number.isNaN(v) || v < 5) setMeetingDuration(30); else setMeetingDuration(Math.min(v, 240)); }} />
                   </div>
                   <div className="field">
-                    <label>Buffer between meetings (minutes)</label>
-                    <input className="input" type="number" min={0} max={120} value={meetingBuffer}
-                      onChange={e => setMeetingBuffer(e.target.value === "" ? ("" as unknown as number) : parseInt(e.target.value))}
-                      onBlur={e => { const v = parseInt(e.target.value); if (isNaN(v) || v < 0) setMeetingBuffer(0); else setMeetingBuffer(Math.min(v, 120)); }} />
+                    <label htmlFor="meeting-buffer">Buffer between meetings (minutes)</label>
+                    <input id="meeting-buffer" className="input" type="number" min={0} max={120} value={meetingBuffer}
+                      onChange={e => setMeetingBuffer(e.target.value === "" ? ("" as unknown as number) : Number.parseInt(e.target.value))}
+                      onBlur={e => { const v = Number.parseInt(e.target.value); if (Number.isNaN(v) || v < 0) setMeetingBuffer(0); else setMeetingBuffer(Math.min(v, 120)); }} />
                   </div>
                   <div className="field">
-                    <label>Timezone</label>
-                    <input className="input" list="meeting-tz-options" value={meetingTz}
+                    <label htmlFor="meeting-tz">Timezone</label>
+                    <input id="meeting-tz" className="input" list="meeting-tz-options" value={meetingTz}
                       onChange={e => setMeetingTz(e.target.value)} placeholder="UTC" />
                     <datalist id="meeting-tz-options">
                       <option value="UTC" />
@@ -2173,17 +2184,17 @@ Confident, not pushy
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
                   <div className="field">
-                    <label>Bookable from</label>
-                    <input className="input" type="time" value={bookingStart} onChange={e => setBookingStart(e.target.value)} />
+                    <label htmlFor="booking-start">Bookable from</label>
+                    <input id="booking-start" className="input" type="time" value={bookingStart} onChange={e => setBookingStart(e.target.value)} />
                   </div>
                   <div className="field">
-                    <label>Bookable until</label>
-                    <input className="input" type="time" value={bookingEnd} onChange={e => setBookingEnd(e.target.value)} />
+                    <label htmlFor="booking-end">Bookable until</label>
+                    <input id="booking-end" className="input" type="time" value={bookingEnd} onChange={e => setBookingEnd(e.target.value)} />
                   </div>
                 </div>
                 <div className="field" style={{ marginBottom: 0 }}>
-                  <label>Booking rules (optional)</label>
-                  <textarea className="textarea" style={{ minHeight: 60 }} value={meetingInstructions}
+                  <label htmlFor="meeting-instructions">Booking rules (optional)</label>
+                  <textarea id="meeting-instructions" className="textarea" style={{ minHeight: 60 }} value={meetingInstructions}
                     onChange={e => setMeetingInstructions(e.target.value)}
                     placeholder="e.g. Only book product demos. Always ask what the meeting is about first." />
                 </div>
@@ -2236,7 +2247,7 @@ function KnowledgeBaseView() {
   const [err, setErr] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { void load(); }, []);
 
   const load = async () => {
     setLoading(true);
@@ -2301,7 +2312,9 @@ function KnowledgeBaseView() {
       </div>
 
       <div className={`dropzone${dragActive ? " drag" : ""}`}
+        role="button" tabIndex={0}
         onClick={() => fileRef.current?.click()}
+        onKeyDown={onActivateKey(() => fileRef.current?.click())}
         onDragOver={e => { e.preventDefault(); setDragActive(true); }}
         onDragLeave={() => setDragActive(false)}
         onDrop={async e => { e.preventDefault(); setDragActive(false); const file = e.dataTransfer.files[0]; if (file) await handleUpload(file); }}>
@@ -2310,7 +2323,7 @@ function KnowledgeBaseView() {
         <div className="hint">PDF, DOCX, TXT · max {KB_FILE_MB} MB per file · {KB_TOTAL_MB} MB total</div>
       </div>
       <input ref={fileRef} type="file" accept=".pdf,.docx,.txt" style={{ display: "none" }}
-        onChange={e => { const f = e.target.files?.[0]; if (f) handleUpload(f); e.target.value = ""; }} />
+        onChange={e => { const f = e.target.files?.[0]; if (f) void handleUpload(f); e.target.value = ""; }} />
 
       {err && (
         <div style={{ padding: "10px 14px", borderRadius: "var(--r-md)", background: "var(--danger-soft)", color: "var(--danger)", fontSize: 13, marginBottom: 16 }}>
@@ -2659,7 +2672,8 @@ function SessionsView({ agents }: { agents: Agent[] }) {
             const isFailed = FAILED_CALL_STATUSES.has(conv.call_status ?? "");
             const agentName = agents.find(a => a.id === conv.agent_id)?.name;
             return (
-              <div key={conv.id} className={`call-card ${isFailed ? "bad" : "ok"}`} onClick={() => setSelected(conv)}>
+              <div key={conv.id} className={`call-card ${isFailed ? "bad" : "ok"}`} role="button" tabIndex={0}
+                onClick={() => setSelected(conv)} onKeyDown={onActivateKey(() => setSelected(conv))}>
                 <div className="call-card-top">
                   <div className="call-ic"><Icon name={isFailed ? "x" : "headphones"} /></div>
                   <span className={`pill ${cPill.cls}`}>{cPill.label}</span>
@@ -2790,9 +2804,9 @@ function ServerBaseUrlField({
   const active = activeUrl(list);
   return (
     <div className="field">
-      <label>Server base URL <span style={{ fontWeight: 400, color: "var(--ink-faint)" }}>
+      <span className="field-label">Server base URL <span style={{ fontWeight: 400, color: "var(--ink-faint)" }}>
         (public URL of this server, use ngrok for local testing - add more than one if yours changes often; the top one is the active one used for calls)
-      </span></label>
+      </span></span>
       {list.map((url, i) => (
         <div key={i} style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 6 }}>
           <input className="input" placeholder="https://your-server.com" value={url}
@@ -2900,7 +2914,7 @@ function PhoneNumbersView({ agents }: { agents: Agent[] }) {
   };
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { load(); }, []);
+  useEffect(() => { void load(); }, []);
 
   const updateDraft = (accountId: string, patch: Partial<TwilioAccountDraft>) =>
     setDrafts(d => ({ ...d, [accountId]: { ...d[accountId], ...patch } }));
@@ -3150,19 +3164,19 @@ function PhoneNumbersView({ agents }: { agents: Agent[] }) {
               </button>
               <div className="cv" style={{ padding: "0 18px 18px" }}>
                 <div className="field">
-                  <label>Label</label>
-                  <input className="input" placeholder="e.g. Client A, Sandbox" value={draft.label}
+                  <label htmlFor={`twilio-label-${account.id}`}>Label</label>
+                  <input id={`twilio-label-${account.id}`} className="input" placeholder="e.g. Client A, Sandbox" value={draft.label}
                     onChange={e => updateDraft(account.id, { label: e.target.value })} />
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginBottom: 14 }}>
                   <div className="field">
-                    <label>Account SID</label>
-                    <input className="input" placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" value={draft.account_sid}
+                    <label htmlFor={`twilio-sid-${account.id}`}>Account SID</label>
+                    <input id={`twilio-sid-${account.id}`} className="input" placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" value={draft.account_sid}
                       onChange={e => updateDraft(account.id, { account_sid: e.target.value })} />
                   </div>
                   <div className="field">
-                    <label>Auth token</label>
-                    <input className="input" type="password" placeholder={account.auth_token_set ? "••••••••" : "Enter auth token"}
+                    <label htmlFor={`twilio-token-${account.id}`}>Auth token</label>
+                    <input id={`twilio-token-${account.id}`} className="input" type="password" placeholder={account.auth_token_set ? "••••••••" : "Enter auth token"}
                       value={draft.auth_token} onChange={e => updateDraft(account.id, { auth_token: e.target.value })} />
                   </div>
                 </div>
@@ -3196,19 +3210,19 @@ function PhoneNumbersView({ agents }: { agents: Agent[] }) {
             </div>
             <div className="cv" style={{ padding: "0 18px 18px" }}>
               <div className="field">
-                <label>Label</label>
-                <input className="input" placeholder="e.g. Client A, Sandbox" value={newAccount.label}
+                <label htmlFor="new-twilio-label">Label</label>
+                <input id="new-twilio-label" className="input" placeholder="e.g. Client A, Sandbox" value={newAccount.label}
                   onChange={e => setNewAccount(d => d && ({ ...d, label: e.target.value }))} />
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginBottom: 14 }}>
                 <div className="field">
-                  <label>Account SID</label>
-                  <input className="input" placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" value={newAccount.account_sid}
+                  <label htmlFor="new-twilio-sid">Account SID</label>
+                  <input id="new-twilio-sid" className="input" placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" value={newAccount.account_sid}
                     onChange={e => setNewAccount(d => d && ({ ...d, account_sid: e.target.value }))} />
                 </div>
                 <div className="field">
-                  <label>Auth token</label>
-                  <input className="input" type="password" placeholder="Enter auth token" value={newAccount.auth_token}
+                  <label htmlFor="new-twilio-token">Auth token</label>
+                  <input id="new-twilio-token" className="input" type="password" placeholder="Enter auth token" value={newAccount.auth_token}
                     onChange={e => setNewAccount(d => d && ({ ...d, auth_token: e.target.value }))} />
                 </div>
               </div>
@@ -3256,7 +3270,7 @@ function PhoneNumbersView({ agents }: { agents: Agent[] }) {
                   {isEditing ? (
                     <div style={{ display: "flex", gap: 8, marginBottom: 4 }}>
                       <input className="input" style={{ width: 180 }} value={editName} onChange={e => setEditName(e.target.value)}
-                        onKeyDown={e => { if (e.key === "Enter") handleEditName(num.id); if (e.key === "Escape") setEditingId(null); }} autoFocus />
+                        onKeyDown={e => { if (e.key === "Enter") void handleEditName(num.id); if (e.key === "Escape") setEditingId(null); }} autoFocus />
                       <button className="btn btn-primary btn-sm" onClick={() => handleEditName(num.id)}>Save</button>
                       <button className="btn btn-ghost btn-sm" onClick={() => setEditingId(null)}>Cancel</button>
                     </div>
@@ -3306,22 +3320,22 @@ function PhoneNumbersView({ agents }: { agents: Agent[] }) {
       )}
 
       {showAdd && (
-        <div className="modal-backdrop" onClick={() => setShowAdd(false)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
+        <div className="modal-backdrop" role="presentation" onClick={() => setShowAdd(false)}>
+          <div className="modal" role="presentation" onClick={e => e.stopPropagation()}>
             <div className="modal-head"><h3>Add a number</h3><button className="icon-btn" onClick={() => setShowAdd(false)}><Icon name="x" /></button></div>
             <div className="modal-body">
               <div className="field">
-                <label>Phone number (E.164 format) *</label>
-                <input className="input" placeholder="+12025550101" value={addPhone} onChange={e => setAddPhone(e.target.value)} />
+                <label htmlFor="add-number-phone">Phone number (E.164 format) *</label>
+                <input id="add-number-phone" className="input" placeholder="+12025550101" value={addPhone} onChange={e => setAddPhone(e.target.value)} />
               </div>
               <div className="field" style={{ marginBottom: accounts.length > 1 ? 14 : 0 }}>
-                <label>Friendly name (optional)</label>
-                <input className="input" placeholder="e.g. Support Line" value={addName} onChange={e => setAddName(e.target.value)} />
+                <label htmlFor="add-number-name">Friendly name (optional)</label>
+                <input id="add-number-name" className="input" placeholder="e.g. Support Line" value={addName} onChange={e => setAddName(e.target.value)} />
               </div>
               {accounts.length > 1 && (
                 <div className="field" style={{ marginBottom: 0 }}>
-                  <label>Twilio account</label>
-                  <select className="select" value={addAccountId} onChange={e => setAddAccountId(e.target.value)}>
+                  <label htmlFor="add-number-account">Twilio account</label>
+                  <select id="add-number-account" className="select" value={addAccountId} onChange={e => setAddAccountId(e.target.value)}>
                     <option value="">Default account</option>
                     {accounts.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
                   </select>
@@ -3361,19 +3375,19 @@ function PhoneNumbersView({ agents }: { agents: Agent[] }) {
               </button>
               <div className="cv" style={{ padding: "0 18px 18px" }}>
                 <div className="field">
-                  <label>Label</label>
-                  <input className="input" placeholder="e.g. Client A, Sandbox" value={draft.label}
+                  <label htmlFor={`plivo-label-${account.id}`}>Label</label>
+                  <input id={`plivo-label-${account.id}`} className="input" placeholder="e.g. Client A, Sandbox" value={draft.label}
                     onChange={e => updatePlivoDraft(account.id, { label: e.target.value })} />
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginBottom: 14 }}>
                   <div className="field">
-                    <label>Auth ID</label>
-                    <input className="input" placeholder="MAXXXXXXXXXXXXXXXXXXXX" value={draft.account_sid}
+                    <label htmlFor={`plivo-authid-${account.id}`}>Auth ID</label>
+                    <input id={`plivo-authid-${account.id}`} className="input" placeholder="MAXXXXXXXXXXXXXXXXXXXX" value={draft.account_sid}
                       onChange={e => updatePlivoDraft(account.id, { account_sid: e.target.value })} />
                   </div>
                   <div className="field">
-                    <label>Auth token</label>
-                    <input className="input" type="password" placeholder={account.auth_token_set ? "••••••••" : "Enter auth token"}
+                    <label htmlFor={`plivo-token-${account.id}`}>Auth token</label>
+                    <input id={`plivo-token-${account.id}`} className="input" type="password" placeholder={account.auth_token_set ? "••••••••" : "Enter auth token"}
                       value={draft.auth_token} onChange={e => updatePlivoDraft(account.id, { auth_token: e.target.value })} />
                   </div>
                 </div>
@@ -3407,19 +3421,19 @@ function PhoneNumbersView({ agents }: { agents: Agent[] }) {
             </div>
             <div className="cv" style={{ padding: "0 18px 18px" }}>
               <div className="field">
-                <label>Label</label>
-                <input className="input" placeholder="e.g. Client A, Sandbox" value={newPlivoAccount.label}
+                <label htmlFor="new-plivo-label">Label</label>
+                <input id="new-plivo-label" className="input" placeholder="e.g. Client A, Sandbox" value={newPlivoAccount.label}
                   onChange={e => setNewPlivoAccount(d => d && ({ ...d, label: e.target.value }))} />
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginBottom: 14 }}>
                 <div className="field">
-                  <label>Auth ID</label>
-                  <input className="input" placeholder="MAXXXXXXXXXXXXXXXXXXXX" value={newPlivoAccount.account_sid}
+                  <label htmlFor="new-plivo-authid">Auth ID</label>
+                  <input id="new-plivo-authid" className="input" placeholder="MAXXXXXXXXXXXXXXXXXXXX" value={newPlivoAccount.account_sid}
                     onChange={e => setNewPlivoAccount(d => d && ({ ...d, account_sid: e.target.value }))} />
                 </div>
                 <div className="field">
-                  <label>Auth token</label>
-                  <input className="input" type="password" placeholder="Enter auth token" value={newPlivoAccount.auth_token}
+                  <label htmlFor="new-plivo-token">Auth token</label>
+                  <input id="new-plivo-token" className="input" type="password" placeholder="Enter auth token" value={newPlivoAccount.auth_token}
                     onChange={e => setNewPlivoAccount(d => d && ({ ...d, auth_token: e.target.value }))} />
                 </div>
               </div>
@@ -3463,7 +3477,7 @@ function PhoneNumbersView({ agents }: { agents: Agent[] }) {
                   {isEditing ? (
                     <div style={{ display: "flex", gap: 8, marginBottom: 4 }}>
                       <input className="input" style={{ width: 180 }} value={editPlivoName} onChange={e => setEditPlivoName(e.target.value)}
-                        onKeyDown={e => { if (e.key === "Enter") handleEditPlivoName(num.id); if (e.key === "Escape") setEditingPlivoId(null); }} autoFocus />
+                        onKeyDown={e => { if (e.key === "Enter") void handleEditPlivoName(num.id); if (e.key === "Escape") setEditingPlivoId(null); }} autoFocus />
                       <button className="btn btn-primary btn-sm" onClick={() => handleEditPlivoName(num.id)}>Save</button>
                       <button className="btn btn-ghost btn-sm" onClick={() => setEditingPlivoId(null)}>Cancel</button>
                     </div>
@@ -3516,22 +3530,22 @@ function PhoneNumbersView({ agents }: { agents: Agent[] }) {
       )}
 
       {showAddPlivo && (
-        <div className="modal-backdrop" onClick={() => setShowAddPlivo(false)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
+        <div className="modal-backdrop" role="presentation" onClick={() => setShowAddPlivo(false)}>
+          <div className="modal" role="presentation" onClick={e => e.stopPropagation()}>
             <div className="modal-head"><h3>Add a Plivo number</h3><button className="icon-btn" onClick={() => setShowAddPlivo(false)}><Icon name="x" /></button></div>
             <div className="modal-body">
               <div className="field">
-                <label>Phone number (E.164 format) *</label>
-                <input className="input" placeholder="+12025550101" value={addPlivoPhone} onChange={e => setAddPlivoPhone(e.target.value)} />
+                <label htmlFor="add-plivo-phone">Phone number (E.164 format) *</label>
+                <input id="add-plivo-phone" className="input" placeholder="+12025550101" value={addPlivoPhone} onChange={e => setAddPlivoPhone(e.target.value)} />
               </div>
               <div className="field" style={{ marginBottom: plivoAccounts.length > 1 ? 14 : 0 }}>
-                <label>Friendly name (optional)</label>
-                <input className="input" placeholder="e.g. Support Line" value={addPlivoName} onChange={e => setAddPlivoName(e.target.value)} />
+                <label htmlFor="add-plivo-name">Friendly name (optional)</label>
+                <input id="add-plivo-name" className="input" placeholder="e.g. Support Line" value={addPlivoName} onChange={e => setAddPlivoName(e.target.value)} />
               </div>
               {plivoAccounts.length > 1 && (
                 <div className="field" style={{ marginBottom: 0 }}>
-                  <label>Plivo account</label>
-                  <select className="select" value={addPlivoAccountId} onChange={e => setAddPlivoAccountId(e.target.value)}>
+                  <label htmlFor="add-plivo-account">Plivo account</label>
+                  <select id="add-plivo-account" className="select" value={addPlivoAccountId} onChange={e => setAddPlivoAccountId(e.target.value)}>
                     <option value="">Default account</option>
                     {plivoAccounts.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
                   </select>
@@ -3565,7 +3579,7 @@ function IntegrationsView() {
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { void load(); }, []);
 
   const load = async () => {
     setLoading(true); setLoadError(false);
@@ -3717,7 +3731,7 @@ function FeedbackView({ agents }: { agents: Agent[] }) {
     setLoading(false);
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { void load(); }, []);
 
   return (
     <div className="view">
@@ -3954,7 +3968,7 @@ export default function AgentsPage() {
     if (typeof window !== "undefined" && !localStorage.getItem("access_token")) {
       router.replace("/signin"); return;
     }
-    loadAgents();
+    void loadAgents();
     // Landing back from the Google OAuth redirect: show the outcome and open
     // the Integrations view, then clean the query string from the URL.
     const params = new URLSearchParams(window.location.search);

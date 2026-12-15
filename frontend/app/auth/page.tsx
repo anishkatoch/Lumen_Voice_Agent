@@ -173,9 +173,10 @@ export default function AuthCallback() {
 
             <form onSubmit={handleResetSubmit} className="space-y-5">
               <div>
-                <label className="block text-sm font-medium mb-2" style={{ color: "var(--muted)" }}>New password</label>
+                <label htmlFor="reset-password" className="block text-sm font-medium mb-2" style={{ color: "var(--muted)" }}>New password</label>
                 <div className="relative">
                   <input
+                    id="reset-password"
                     type={showPwd ? "text" : "password"}
                     required
                     minLength={6}
@@ -195,8 +196,9 @@ export default function AuthCallback() {
               </div>
 
               <div>
-                <label className="block text-sm font-medium mb-2" style={{ color: "var(--muted)" }}>Confirm password</label>
+                <label htmlFor="confirm-password" className="block text-sm font-medium mb-2" style={{ color: "var(--muted)" }}>Confirm password</label>
                 <input
+                  id="confirm-password"
                   type={showPwd ? "text" : "password"}
                   required
                   value={confirm}

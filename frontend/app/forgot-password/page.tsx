@@ -101,8 +101,9 @@ export default function ForgotPassword() {
             </p>
             <form onSubmit={handleSendOtp} className="space-y-5">
               <div>
-                <label className="block text-sm font-medium mb-2" style={{ color: "var(--muted)" }}>Email address</label>
+                <label htmlFor="forgot-email" className="block text-sm font-medium mb-2" style={{ color: "var(--muted)" }}>Email address</label>
                 <input
+                  id="forgot-email"
                   type="email" required value={email}
                   onChange={e => setEmail(e.target.value)}
                   placeholder="you@example.com"
@@ -130,7 +131,7 @@ export default function ForgotPassword() {
             <form onSubmit={handleVerify} className="space-y-6">
               {/* OTP boxes */}
               <div>
-                <label className="block text-sm font-medium mb-3" style={{ color: "var(--muted)" }}>Enter code</label>
+                <span className="block text-sm font-medium mb-3" style={{ color: "var(--muted)" }}>Enter code</span>
                 <div className="flex gap-2 justify-between" onPaste={handleOtpPaste}>
                   {otp.map((digit, i) => (
                     <input
@@ -157,9 +158,10 @@ export default function ForgotPassword() {
 
               {/* New password */}
               <div>
-                <label className="block text-sm font-medium mb-2" style={{ color: "var(--muted)" }}>New password</label>
+                <label htmlFor="forgot-new-password" className="block text-sm font-medium mb-2" style={{ color: "var(--muted)" }}>New password</label>
                 <div className="relative">
                   <input
+                    id="forgot-new-password"
                     type={showPwd ? "text" : "password"}
                     required minLength={6}
                     value={password}

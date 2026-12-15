@@ -185,7 +185,7 @@ export function useVoiceAgent() {
   }, []);
 
   useEffect(() => {
-    refreshInputDevices();
+    void refreshInputDevices();
     // Covers both a Bluetooth headset connecting/disconnecting mid-session
     // and the OS switching its default mic - re-list so the picker (and a
     // previously-selected id that vanished) stay accurate.
@@ -278,7 +278,7 @@ export function useVoiceAgent() {
         // markServerDone() reports playback_ended immediately since nothing
         // was ever scheduled, so the backend turn-taking handshake still
         // completes correctly without any sound being played.
-        if (modeRef.current === "audio") scheduleChunk(new Uint8Array(ev.data));
+        if (modeRef.current === "audio") void scheduleChunk(new Uint8Array(ev.data));
         return;
       }
 
@@ -353,7 +353,7 @@ export function useVoiceAgent() {
     workletRef.current = null;
     streamRef.current?.getTracks().forEach(t => t.stop());
     streamRef.current = null;
-    audioCtxRef.current?.close();
+    void audioCtxRef.current?.close();
     audioCtxRef.current = null;
     setMicActive(false);
   }
@@ -386,7 +386,7 @@ export function useVoiceAgent() {
       streamRef.current = stream;
       // Labels are blank on first permission grant - now that it's granted,
       // a re-list will include them so the picker shows real device names.
-      refreshInputDevices();
+      void refreshInputDevices();
 
       // If the active device disconnects mid-call (e.g. a Bluetooth headset
       // drops, or the OS reroutes audio when a cable is unplugged), the
@@ -450,17 +450,17 @@ export function useVoiceAgent() {
     } catch (err) {
       // Clean up on any failure
       stream?.getTracks().forEach(t => t.stop());
-      ctx?.close();
+      void ctx?.close();
       setError(err instanceof Error ? err.message : "Microphone access denied");
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { startMicRef.current = () => { startMic(); }; }, [startMic]);
+  useEffect(() => { startMicRef.current = () => { void startMic(); }; }, [startMic]);
 
   useEffect(() => () => {
     stopMicInternal();
     wsRef.current?.close();
-    playCtxRef.current?.close();
+    void playCtxRef.current?.close();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const sendTextMessage = useCallback((text: string) => {
@@ -474,7 +474,7 @@ export function useVoiceAgent() {
   useEffect(() => {
     if (modeRef.current === "audio" && connected && state === "LISTENING" && !isMicActive && !micAutoStartedRef.current) {
       micAutoStartedRef.current = true;
-      startMic();
+      void startMic();
     }
     if (!connected) micAutoStartedRef.current = false;
   }); // eslint-disable-line react-hooks/exhaustive-deps

@@ -444,8 +444,9 @@ export default function SignUp() {
           {tab === "account" && (
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-sm font-medium mb-1.5" style={{ color: t.label }}>Full name (optional)</label>
+              <label htmlFor="signup-name" className="block text-sm font-medium mb-1.5" style={{ color: t.label }}>Full name (optional)</label>
               <input
+                id="signup-name"
                 type="text" value={name} onChange={e => setName(e.target.value)} placeholder="Jane Doe"
                 className="w-full px-4 py-3 rounded-xl outline-none transition-all text-sm"
                 style={{ background: t.inputBg, border: `1.5px solid ${t.inputBorder}`, color: t.inputText, boxShadow: t.inputShadow }}
@@ -454,8 +455,9 @@ export default function SignUp() {
               />
             </div>
             <div>
-              <label className="block text-sm font-medium mb-1.5" style={{ color: t.label }}>Email address</label>
+              <label htmlFor="signup-email" className="block text-sm font-medium mb-1.5" style={{ color: t.label }}>Email address</label>
               <input
+                id="signup-email"
                 type="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com"
                 className="w-full px-4 py-3 rounded-xl outline-none transition-all text-sm"
                 style={{ background: t.inputBg, border: `1.5px solid ${t.inputBorder}`, color: t.inputText, boxShadow: t.inputShadow }}
@@ -464,9 +466,10 @@ export default function SignUp() {
               />
             </div>
             <div>
-              <label className="block text-sm font-medium mb-1.5" style={{ color: t.label }}>Password</label>
+              <label htmlFor="signup-password" className="block text-sm font-medium mb-1.5" style={{ color: t.label }}>Password</label>
               <div className="relative">
                 <input
+                  id="signup-password"
                   type={showPwd ? "text" : "password"} required minLength={6}
                   value={password} onChange={e => setPassword(e.target.value)} placeholder="Min. 6 characters"
                   className="w-full px-4 py-3 pr-12 rounded-xl outline-none transition-all text-sm"
@@ -516,8 +519,9 @@ export default function SignUp() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium mb-1.5" style={{ color: t.label }}>Your name</label>
+              <label htmlFor="guest-name" className="block text-sm font-medium mb-1.5" style={{ color: t.label }}>Your name</label>
               <input
+                id="guest-name"
                 type="text" required value={guestName} onChange={e => setGuestName(e.target.value)} placeholder="Jane Doe"
                 className="w-full px-4 py-3 rounded-xl outline-none transition-all text-sm"
                 style={{ background: t.inputBg, border: `1.5px solid ${t.inputBorder}`, color: t.inputText, boxShadow: t.inputShadow }}
@@ -526,8 +530,9 @@ export default function SignUp() {
               />
             </div>
             <div>
-              <label className="block text-sm font-medium mb-1.5" style={{ color: t.label }}>Email address</label>
+              <label htmlFor="guest-email" className="block text-sm font-medium mb-1.5" style={{ color: t.label }}>Email address</label>
               <input
+                id="guest-email"
                 type="email" required value={guestEmail} onChange={e => setGuestEmail(e.target.value)} placeholder="you@example.com"
                 className="w-full px-4 py-3 rounded-xl outline-none transition-all text-sm"
                 style={{ background: t.inputBg, border: `1.5px solid ${t.inputBorder}`, color: t.inputText, boxShadow: t.inputShadow }}
