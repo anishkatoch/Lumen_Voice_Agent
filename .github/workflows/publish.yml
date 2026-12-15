@@ -80,6 +80,11 @@ jobs:
           # unaffected - that goes through the clean filter and lfs push, not smudge.
           git lfs install --skip-smudge
 
+          # protocol.version=0: the runner's git defaults to protocol v2, which
+          # Hugging Face's git server negotiates incorrectly, failing fetch with
+          # "fatal: expected 'acknowledgments'". Forcing v1 for this remote avoids it.
+          git config --global protocol.version 0
+
           git remote add huggingface "https://anish0634:${HF_TOKEN}@huggingface.co/spaces/anish0634/Lumen_voiceAgents.git"
           git fetch huggingface main
 
