@@ -33,7 +33,7 @@ SEARCH_DAYS = 4
 MIN_LEAD_MINUTES = 15
 MAX_SLOTS_SPOKEN = 5
 
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
+_EMAIL_RE = re.compile(r"^[^@\s]+@(?:[^@\s.]+\.)+[^@\s]{2,}$")
 
 _CALENDAR_DOWN_MSG = (
     "The calendar system could not be reached just now. Apologize, offer to "

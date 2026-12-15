@@ -30,9 +30,12 @@ KIND_REQUEST_EMAIL = "internal_sms_request_email"
 KIND_CHECK_REPLY = "internal_sms_check_reply"
 SMS_EMAIL_KINDS = (KIND_REQUEST_EMAIL, KIND_CHECK_REPLY)
 
-_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-_SPOKEN_AT_RE = re.compile(r"\s*\(?\bat\b\)?\s*", re.IGNORECASE)
-_SPOKEN_DOT_RE = re.compile(r"\s*\(?\bdot\b\)?\s*", re.IGNORECASE)
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}")
+# Bounded (not `\s*`) around the optional parens/whitespace - unbounded
+# repetition here let a caller-controlled SMS reply of mostly whitespace
+# force quadratic-time backtracking (confirmed: ~1s to process 8k spaces).
+_SPOKEN_AT_RE = re.compile(r"\s{0,5}\(?\bat\b\)?\s{0,5}", re.IGNORECASE)
+_SPOKEN_DOT_RE = re.compile(r"\s{0,5}\(?\bdot\b\)?\s{0,5}", re.IGNORECASE)
 
 _SEND_FAILED_MSG = (
     "The text message could not be sent to this phone right now. Ask the caller to "
